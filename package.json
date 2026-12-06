@@ -1,0 +1,28 @@
+{
+  "name": "neon-rush",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "NEON RUSH - 2D LAN arcade action game (Phaser 3 + TypeScript)",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "server": "tsx server/index.ts",
+    "host": "npm run build && npm run server",
+    "dev:all": "concurrently -n web,server -c cyan,magenta \"npm:dev\" \"npm:server\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "phaser": "^3.90.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/ws": "^8.5.13",
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "ws": "^8.18.0"
+  }
+}

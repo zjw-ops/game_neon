@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { createProceduralTextures, COLORS } from '@/utils/textures';
+import { buildModularTextures, preloadIndustrialAssets } from '@/art/IndustrialTiles';
 
 /**
  * 启动场景：生成程序化纹理并进入主菜单。
@@ -10,9 +11,14 @@ export default class BootScene extends Phaser.Scene {
     super('BootScene');
   }
 
+  preload(): void {
+    preloadIndustrialAssets(this);
+  }
+
   create(): void {
     this.cameras.main.setBackgroundColor(COLORS.bgDeep);
     createProceduralTextures(this);
+    buildModularTextures(this);
     this.scene.start('MainMenuScene');
   }
 }

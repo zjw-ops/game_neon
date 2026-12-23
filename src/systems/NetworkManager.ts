@@ -2,7 +2,10 @@ import Phaser from 'phaser';
 import {
   PROTOCOL_VERSION,
   type ClientMessage,
+  type ExplorationReport,
   type GamePhase,
+  type HitInfo,
+  type MatchMode,
   type PlayerInput,
   type PlayerSnapshot,
   type ServerMessage,
@@ -10,6 +13,7 @@ import {
   type Snapshot,
 } from '@shared/protocol';
 import { DEFAULT_ROOM, DEFAULT_SERVER_PORT } from '@shared/balance';
+import { emptyLevels, sanitizeLevels, type RuleSet, type UpgradeLevels } from '@shared/progression';
 
 export type NetworkStatus = 'idle' | 'connecting' | 'online' | 'closed' | 'error';
 
@@ -17,6 +21,7 @@ interface NetworkEvents {
   status: (status: NetworkStatus, detail?: string) => void;
   welcome: (data: { playerId: string; slot: Slot; room: string }) => void;
   snapshot: (snapshot: Snapshot) => void;
+  hit: (hit: HitInfo) => void;
   notice: (kind: string, message: string) => void;
   error: (code: string, message: string) => void;
 }
@@ -32,8 +37,14 @@ export class NetworkManager {
   playerId = '';
   slot: Slot = 0;
   room = DEFAULT_ROOM;
+  /** 本局连接使用的玩家名（用于读取对应的永久成长档案） */
+  playerName = 'PLAYER';
+  /** 房间模式：CLASH 为直接对战；FULL 为探索 + 准备 + 对战完整比赛 */
+  mode: MatchMode = 'CLASH';
   latest: Snapshot | null = null;
   ping = 0;
+  /** 本次连接上报的永久成长等级（服务器会再做一次数值验证） */
+  levels: UpgradeLevels = emptyLevels();
 
   private ws: WebSocket | null = null;
   private seq = 0;
@@ -55,9 +66,12 @@ export class NetworkManager {
     return `ws://${host}:${DEFAULT_SERVER_PORT}`;
   }
 
-  connect(url: string, room: string, name: string): void {
+  connect(url: string, room: string, name: string, levels?: UpgradeLevels, mode: MatchMode = 'CLASH'): void {
     this.disconnect();
     this.setStatus('connecting');
+    this.levels = levels ? sanitizeLevels(levels) : emptyLevels();
+    this.playerName = name;
+    this.mode = mode === 'FULL' ? 'FULL' : 'CLASH';
 
     let ws: WebSocket;
     try {
@@ -70,7 +84,14 @@ export class NetworkManager {
 
     ws.onopen = () => {
       this.room = (room || DEFAULT_ROOM).toUpperCase().slice(0, 12);
-      this.send({ t: 'join', room: this.room, name, version: PROTOCOL_VERSION });
+      this.send({
+        t: 'join',
+        room: this.room,
+        name,
+        version: PROTOCOL_VERSION,
+        levels: this.levels,
+        mode: this.mode,
+      });
     };
 
     ws.onmessage = (ev) => this.handleMessage(ev.data as string);
@@ -108,6 +129,11 @@ export class NetworkManager {
     return this.latest?.phase ?? 'LOBBY';
   }
 
+  /** 当前房间的竞技规则（成长 / 公平） */
+  get ruleset(): RuleSet {
+    return this.latest?.ruleset ?? 'GROWTH';
+  }
+
   me(): PlayerSnapshot | undefined {
     if (!this.latest || !this.playerId) return undefined;
     return this.latest.players.find((p) => p.id === this.playerId);
@@ -131,6 +157,25 @@ export class NetworkManager {
     this.send({ t: 'select', fighter });
   }
 
+  sendRuleset(mode: RuleSet): void {
+    this.send({ t: 'ruleset', mode });
+  }
+
+  /** FULL MATCH：上报本场探索结果 */
+  sendExplore(report: ExplorationReport): void {
+    this.send({ t: 'explore', report });
+  }
+
+  /** FULL MATCH：上报本场临时强化等级 */
+  sendTemp(levels: UpgradeLevels): void {
+    this.send({ t: 'temp', levels });
+  }
+
+  /** 结算界面返回角色选择 / 重新准备 */
+  sendReset(): void {
+    this.send({ t: 'reset' });
+  }
+
   private send(msg: ClientMessage): void {
     if (!this.connected || !this.ws) return;
     this.ws.send(JSON.stringify(msg));
@@ -149,6 +194,7 @@ export class NetworkManager {
         this.playerId = msg.playerId;
         this.slot = msg.slot;
         this.room = msg.room;
+        this.mode = msg.mode === 'FULL' ? 'FULL' : 'CLASH';
         this.setStatus('online');
         this.events.emit('welcome', { playerId: msg.playerId, slot: msg.slot, room: msg.room });
         this.startPing();
@@ -160,6 +206,9 @@ export class NetworkManager {
         this.events.emit('snapshot', msg);
         break;
       }
+      case 'hit':
+        this.events.emit('hit', msg.hit);
+        break;
       case 'pong': {
         this.ping = Date.now() - msg.clientTime;
         break;

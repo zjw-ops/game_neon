@@ -4,11 +4,27 @@ import BootScene from '@/scenes/BootScene';
 import MainMenuScene from '@/scenes/MainMenuScene';
 import ConnectScene from '@/scenes/ConnectScene';
 import LobbyScene from '@/scenes/LobbyScene';
+import FullMatchScene from '@/scenes/FullMatchScene';
 import NeonClashScene from '@/scenes/NeonClashScene';
+import ExploreProfileScene from '@/scenes/ExploreProfileScene';
+import CrystalHuntScene from '@/scenes/CrystalHuntScene';
+import UpgradeScene from '@/scenes/UpgradeScene';
+import ArtSliceScene from '@/scenes/ArtSliceScene';
 
 const game = new Phaser.Game({
   ...gameConfig,
-  scene: [BootScene, MainMenuScene, ConnectScene, LobbyScene, NeonClashScene],
+  scene: [
+    BootScene,
+    MainMenuScene,
+    ConnectScene,
+    LobbyScene,
+    FullMatchScene,
+    NeonClashScene,
+    ExploreProfileScene,
+    CrystalHuntScene,
+    UpgradeScene,
+    ArtSliceScene,
+  ],
 });
 
 // 方便在浏览器控制台调试网络状态

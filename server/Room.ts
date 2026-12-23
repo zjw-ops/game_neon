@@ -1,19 +1,25 @@
 import type { WebSocket } from 'ws';
 import {
   ARENA,
+  COMBAT,
   COUNTDOWN_TIME,
-  FIGHTER_STATS,
   ROUND_TIME,
   SNAPSHOT_RATE,
   TICK_MS,
   TICK_RATE,
   type FighterKind,
+  type FighterStats,
 } from '../shared/balance';
 import {
   EMPTY_INPUT,
   PROTOCOL_VERSION,
   type ClientMessage,
+  type CombatState,
+  type CombatStats,
+  type CrystalPouch,
+  type ExplorationReport,
   type GamePhase,
+  type MatchMode,
   type MatchResult,
   type PlayerInput,
   type PlayerSnapshot,
@@ -21,7 +27,26 @@ import {
   type Slot,
   type Snapshot,
 } from '../shared/protocol';
-import { spawnSim, stepMatch, stepSim, type SimState } from '../shared/simulation';
+import {
+  combineLevels,
+  emptyLevels,
+  sanitizeLevels,
+  statsForRuleset,
+  type RuleSet,
+  type UpgradeLevels,
+} from '../shared/progression';
+import { spawnSim, stepMatch, stepSim, type HitEvent, type SimState } from '../shared/simulation';
+
+interface TrackedCombat {
+  totalDamage: number;
+  hits: number;
+  swings: number;
+  combo: number;
+  maxCombo: number;
+  lastHitAt: number;
+  dodges: number;
+  blocks: number;
+}
 
 export interface RoomPlayer {
   ws: WebSocket;
@@ -29,12 +54,22 @@ export interface RoomPlayer {
   name: string;
   slot: Slot;
   fighter: FighterKind;
+  /** 玩家上报的永久成长等级（服务器已做数值验证） */
+  levels: UpgradeLevels;
+  /** 本场临时强化等级（FULL MATCH 赛前准备） */
+  tempLevels: UpgradeLevels;
+  /** 本场探索结果（FULL MATCH 阶段一） */
+  explore: ExplorationReport | null;
+  /** 按当前竞技规则结算出的实际战斗属性 */
+  stats: FighterStats;
   ready: boolean;
   sim: SimState;
   input: PlayerInput;
   /** 最近一次收到输入的时间，用于判断输入是否断流 */
   lastInputAt: number;
   ping: number;
+  /** 本场战斗统计（README 9.3） */
+  combat: TrackedCombat;
 }
 
 const MAX_PLAYERS = 2;
@@ -46,6 +81,61 @@ const MAX_STEPS_PER_LOOP = 8;
 
 let nextPlayerId = 1;
 
+function createCombat(): TrackedCombat {
+  return {
+    totalDamage: 0,
+    hits: 0,
+    swings: 0,
+    combo: 0,
+    maxCombo: 0,
+    lastHitAt: 0,
+    dodges: 0,
+    blocks: 0,
+  };
+}
+
+function sanitizeCount(value: unknown, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0;
+  return Math.min(max, Math.floor(value));
+}
+
+/** 客户端消息运行时校验：缺字段或非布尔输入一律视为未按下。 */
+function sanitizeInput(raw: unknown): PlayerInput {
+  const source = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    left: source.left === true,
+    right: source.right === true,
+    jump: source.jump === true,
+    light: source.light === true,
+    heavy: source.heavy === true,
+    dodge: source.dodge === true,
+    block: source.block === true,
+  };
+}
+
+/** 探索报告数值验证：客户端上报的数据必须收敛到合理范围 */
+function sanitizeReport(raw: unknown): ExplorationReport {
+  const source = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawCrystals = (source.crystals && typeof source.crystals === 'object' ? source.crystals : {}) as Record<
+    string,
+    unknown
+  >;
+  const crystals: CrystalPouch = {
+    BLUE: sanitizeCount(rawCrystals.BLUE, 40),
+    PURPLE: sanitizeCount(rawCrystals.PURPLE, 40),
+    GOLD: sanitizeCount(rawCrystals.GOLD, 40),
+  };
+  return {
+    score: sanitizeCount(source.score, 100000),
+    elapsedMs: sanitizeCount(source.elapsedMs, 3_600_000),
+    crystals,
+    collected: sanitizeCount(source.collected, 50),
+    puzzles: sanitizeCount(source.puzzles, 5),
+    hiddenAreaFound: source.hiddenAreaFound === true,
+    skipped: sanitizeCount(source.skipped, 5),
+  };
+}
+
 export class Room {
   readonly code: string;
   readonly players: RoomPlayer[] = [];
@@ -54,6 +144,10 @@ export class Room {
   private countdown = COUNTDOWN_TIME;
   private roundTime = ROUND_TIME;
   private result: MatchResult | null = null;
+  /** 房间模式：由第一名玩家加入时确定 */
+  private mode: MatchMode = 'CLASH';
+  /** 竞技规则：GROWTH 使用永久属性，FAIR 双方标准化 */
+  private ruleset: RuleSet = 'GROWTH';
   private tick = 0;
   private timer: NodeJS.Timeout | null = null;
   /** 累加器驱动固定步长：Windows 定时器粒度可能是 15.6ms，直接 setInterval(TICK_MS) 会跑不到 60Hz */
@@ -74,21 +168,32 @@ export class Room {
     return used.has(0) ? 1 : 0;
   }
 
-  addPlayer(ws: WebSocket, name: string): RoomPlayer | null {
+  addPlayer(ws: WebSocket, name: string, levels?: unknown, mode?: MatchMode): RoomPlayer | null {
     const slot = this.freeSlot;
     if (slot === null) return null;
 
+    // 房间模式由第一名加入的玩家决定，避免双方进入不同流程
+    if (this.players.length === 0) this.mode = mode === 'FULL' ? 'FULL' : 'CLASH';
+
+    const fighter: FighterKind = slot === 0 ? 'VOLT' : 'TITAN';
+    const safeLevels = sanitizeLevels(levels);
+    const safeName = (typeof name === 'string' ? name : '').trim().slice(0, 16) || `PLAYER ${slot + 1}`;
     const player: RoomPlayer = {
       ws,
       id: `p${nextPlayerId++}`,
-      name: name.slice(0, 16) || `PLAYER ${slot + 1}`,
+      name: safeName,
       slot,
-      fighter: slot === 0 ? 'VOLT' : 'TITAN',
+      fighter,
+      levels: safeLevels,
+      tempLevels: emptyLevels(),
+      explore: null,
+      stats: statsForRuleset(fighter, safeLevels, this.ruleset),
       ready: false,
-      sim: spawnSim(slot, slot === 0 ? 1 : -1, slot === 0 ? 'VOLT' : 'TITAN'),
+      sim: spawnSim(slot, slot === 0 ? 1 : -1, statsForRuleset(fighter, safeLevels, this.ruleset)),
       input: { ...EMPTY_INPUT },
       lastInputAt: Date.now(),
       ping: 0,
+      combat: createCombat(),
     };
     this.players.push(player);
 
@@ -97,6 +202,7 @@ export class Room {
       playerId: player.id,
       slot,
       room: this.code,
+      mode: this.mode,
       tickRate: TICK_RATE,
       snapshotRate: SNAPSHOT_RATE,
     });
@@ -108,6 +214,7 @@ export class Room {
   removePlayer(player: RoomPlayer): void {
     const index = this.players.indexOf(player);
     if (index === -1) return;
+    const decidingPhase = this.phase === 'COMBAT' || this.phase === 'COUNTDOWN';
     this.players.splice(index, 1);
     this.broadcastNotice('left', `${player.name} 离开了房间`);
 
@@ -117,18 +224,19 @@ export class Room {
     }
 
     // 战斗中掉线：对手直接获胜
-    if (this.phase === 'COMBAT' || this.phase === 'COUNTDOWN') {
-      this.finishMatch('FORFEIT');
+    if (decidingPhase) {
+      // 掉线方已从房间移除，但结算仍需保留双方姓名、角色、探索与战斗统计。
+      this.finishMatch('FORFEIT', player);
     } else {
       // 回到等待状态，避免带着残缺数据开战
-      this.resetToLobby();
+      this.resetToLobby(true);
     }
   }
 
   handleMessage(player: RoomPlayer, msg: ClientMessage): void {
     switch (msg.t) {
       case 'input': {
-        player.input = msg.input;
+        player.input = sanitizeInput(msg.input);
         player.lastInputAt = Date.now();
         // 边沿信号只允许消费一次
         break;
@@ -136,10 +244,48 @@ export class Room {
       case 'select': {
         if (this.phase !== 'LOBBY' && this.phase !== 'RESULT') return;
         player.fighter = msg.fighter === 'TITAN' ? 'TITAN' : 'VOLT';
+        this.refreshPlayerStats(player);
+        break;
+      }
+      case 'ruleset': {
+        // FULL MATCH 始终使用永久成长 + 本场临时强化，不允许切到公平规则
+        if (this.mode === 'FULL') break;
+        if (this.phase !== 'LOBBY' && this.phase !== 'RESULT') return;
+        const mode: RuleSet = msg.mode === 'FAIR' ? 'FAIR' : 'GROWTH';
+        if (mode === this.ruleset) break;
+        this.ruleset = mode;
+        // 规则变化后双方需要重新确认准备，避免在不知情的情况下开赛
+        for (const p of this.players) {
+          p.ready = false;
+          this.refreshPlayerStats(p);
+        }
+        break;
+      }
+      case 'explore': {
+        if (this.mode !== 'FULL') break;
+        if (this.phase !== 'LOBBY' && this.phase !== 'RESULT') return;
+        player.explore = sanitizeReport(msg.report);
+        player.ready = false;
+        break;
+      }
+      case 'temp': {
+        if (this.mode !== 'FULL') break;
+        if (this.phase !== 'LOBBY' && this.phase !== 'RESULT') return;
+        player.tempLevels = sanitizeLevels(msg.levels);
+        player.ready = false;
+        this.refreshPlayerStats(player);
+        break;
+      }
+      case 'reset': {
+        // 结算界面「返回角色选择 / 重新准备」：保留本场探索结果，清空临时强化
+        if (this.phase !== 'RESULT') return;
+        this.resetToLobby(false);
         break;
       }
       case 'ready': {
-        player.ready = msg.ready;
+        // FULL MATCH 必须先上报探索结果才能准备
+        if (msg.ready && this.mode === 'FULL' && !player.explore) return;
+        player.ready = msg.ready === true;
         this.tryStart();
         break;
       }
@@ -172,9 +318,23 @@ export class Room {
     this.roundTime = ROUND_TIME;
     this.result = null;
     for (const p of this.players) {
-      p.sim = spawnSim(p.slot, p.slot === 0 ? 1 : -1, p.fighter);
+      p.sim = spawnSim(p.slot, p.slot === 0 ? 1 : -1, p.stats);
       p.input = { ...EMPTY_INPUT };
       p.lastInputAt = Date.now();
+      p.combat = createCombat();
+    }
+  }
+
+  /** 实际用于结算属性的成长等级：永久成长 + 本场临时强化（已收敛到上限） */
+  private effectiveLevels(player: RoomPlayer): UpgradeLevels {
+    return combineLevels(player.levels, player.tempLevels);
+  }
+
+  /** 角色、竞技规则或临时强化变化后重新结算属性；大厅阶段同步重置模拟状态。 */
+  private refreshPlayerStats(player: RoomPlayer): void {
+    player.stats = statsForRuleset(player.fighter, this.effectiveLevels(player), this.ruleset);
+    if (this.phase === 'LOBBY') {
+      player.sim = spawnSim(player.slot, player.slot === 0 ? 1 : -1, player.stats);
     }
   }
 
@@ -183,30 +343,50 @@ export class Room {
     this.roundTime = ROUND_TIME;
   }
 
-  private resetToLobby(): void {
+  private resetToLobby(clearExplore: boolean): void {
     this.phase = 'LOBBY';
     this.result = null;
     this.countdown = COUNTDOWN_TIME;
     this.roundTime = ROUND_TIME;
     for (const p of this.players) {
       p.ready = false;
-      p.sim = spawnSim(p.slot, p.slot === 0 ? 1 : -1, p.fighter);
+      p.tempLevels = emptyLevels();
+      if (clearExplore) p.explore = null;
+      p.combat = createCombat();
+      this.refreshPlayerStats(p);
     }
   }
 
-  private finishMatch(reason: MatchResult['reason']): void {
+  private finishMatch(reason: MatchResult['reason'], departed?: RoomPlayer): void {
     if (this.phase === 'RESULT') return;
-    const players = this.players.map((p) => ({
-      slot: p.slot,
-      name: p.name,
-      fighter: p.fighter,
-      hp: Math.max(0, Math.round(this.hpOf(p))),
-      maxHp: FIGHTER_STATS[p.fighter].maxHp,
-    }));
+    const resultSources = departed ? [...this.players, departed] : this.players;
+    const players = resultSources.map((p) => {
+      const hp = Math.max(0, Math.round(this.hpOf(p)));
+      const stats: CombatStats = {
+        totalDamage: p.combat.totalDamage,
+        hits: p.combat.hits,
+        swings: p.combat.swings,
+        maxCombo: p.combat.maxCombo,
+        dodges: p.combat.dodges,
+        blocks: p.combat.blocks,
+        hp,
+        maxHp: p.stats.maxHp,
+      };
+      return {
+        slot: p.slot,
+        name: p.name,
+        fighter: p.fighter,
+        hp,
+        maxHp: p.stats.maxHp,
+        stats,
+        explore: p.explore,
+      };
+    }).sort((a, b) => a.slot - b.slot);
 
     let winnerSlot: Slot | null = null;
     if (players.length === 2) {
-      const [a, b] = players;
+      const ordered = [...players].sort((a, b) => a.slot - b.slot);
+      const [a, b] = ordered;
       if (reason === 'FORFEIT') {
         const survivor = this.players[0];
         winnerSlot = survivor ? survivor.slot : null;
@@ -215,7 +395,13 @@ export class Room {
       }
     }
 
-    this.result = { winnerSlot, reason, players };
+    this.result = {
+      winnerSlot,
+      reason,
+      matchTime: Math.max(0, ROUND_TIME - this.roundTime),
+      mode: this.mode,
+      players,
+    };
     this.phase = 'RESULT';
     for (const p of this.players) p.ready = false;
   }
@@ -285,14 +471,22 @@ export class Room {
 
   private simulatePlayers(dt: number, acceptInput: boolean): void {
     const now = Date.now();
-    const [a, b] = this.players;
+    // stepMatch 以数组下标 0/1 区分槽位，必须按槽位排序，避免玩家中途离开后错位
+    const ordered = [...this.players].sort((a, b) => a.slot - b.slot);
+    const [a, b] = ordered;
     const inputFor = (p: RoomPlayer): PlayerInput =>
       acceptInput && now - p.lastInputAt <= INPUT_TIMEOUT_MS ? p.input : EMPTY_INPUT;
 
     if (a && b) {
-      stepMatch([a.sim, b.sim], [inputFor(a), inputFor(b)], [a.fighter, b.fighter], dt);
+      const prevStates = new Map<RoomPlayer, CombatState>(ordered.map((p) => [p, p.sim.state]));
+      const events = stepMatch([a.sim, b.sim], [inputFor(a), inputFor(b)], [a.stats, b.stats], dt);
+      if (acceptInput) {
+        for (const p of ordered) this.trackActions(p, prevStates.get(p) ?? 'IDLE', dt);
+        this.applyCombatEvents(events);
+      }
+      this.broadcastHits(events);
     } else if (a) {
-      stepSim(a.sim, inputFor(a), a.fighter, dt);
+      stepSim(a.sim, inputFor(a), a.stats, dt);
     }
 
     // 消费边沿信号，防止过期重放
@@ -301,11 +495,72 @@ export class Room {
     }
   }
 
+  /** 统计闪避次数与出手次数（通过状态机变化识别动作起手） */
+  private trackActions(player: RoomPlayer, prevState: CombatState, dt: number): void {
+    const sim = player.sim;
+    if (sim.state === 'DODGE' && prevState !== 'DODGE') player.combat.dodges += 1;
+    const windupStart =
+      (sim.state === 'LIGHT' || sim.state === 'HEAVY') &&
+      sim.attackPhase === 'WINDUP' &&
+      sim.stateTime < dt * 0.5;
+    if (windupStart) player.combat.swings += 1;
+  }
+
+  /** 命中/格挡事件 → 战斗统计（伤害、命中、最大连击、格挡） */
+  private applyCombatEvents(events: HitEvent[]): void {
+    const now = Date.now();
+    for (const ev of events) {
+      const attacker = this.players.find((p) => p.slot === ev.attackerSlot);
+      const defender = this.players.find((p) => p.slot === ev.defenderSlot);
+      if (!attacker || !defender) continue;
+
+      attacker.combat.totalDamage += ev.damage;
+      if (ev.blocked) {
+        defender.combat.blocks += 1;
+        continue;
+      }
+      if (now - attacker.combat.lastHitAt > COMBAT.comboWindowMs) attacker.combat.combo = 0;
+      attacker.combat.combo += 1;
+      attacker.combat.lastHitAt = now;
+      attacker.combat.maxCombo = Math.max(attacker.combat.maxCombo, attacker.combat.combo);
+      attacker.combat.hits += 1;
+      // 被有效命中会中断自己的连击
+      defender.combat.combo = 0;
+    }
+  }
+
+  /** 把命中/格挡事件广播给双方，客户端据此播放音效与特效 */
+  private broadcastHits(events: HitEvent[]): void {
+    for (const ev of events) {
+      const attacker = this.players.find((p) => p.slot === ev.attackerSlot);
+      const defender = this.players.find((p) => p.slot === ev.defenderSlot);
+      if (!attacker || !defender) continue;
+
+      const msg: ServerMessage = {
+        t: 'hit',
+        hit: {
+          attackerSlot: attacker.slot,
+          defenderSlot: defender.slot,
+          attackerId: attacker.id,
+          defenderId: defender.id,
+          damage: ev.damage,
+          blocked: ev.blocked,
+          heavy: ev.heavy,
+          x: ev.x,
+          y: ev.y,
+        },
+      };
+      for (const p of this.players) this.send(p, msg);
+    }
+  }
+
   private buildSnapshot(): Snapshot {
     return {
       tick: this.tick,
       serverTime: Date.now(),
       phase: this.phase,
+      mode: this.mode,
+      ruleset: this.ruleset,
       countdown: this.countdown,
       roundTime: this.roundTime,
       result: this.result,
@@ -321,7 +576,7 @@ export class Room {
         facing: p.sim.facing,
         grounded: p.sim.grounded,
         hp: this.hpOf(p),
-        maxHp: FIGHTER_STATS[p.fighter].maxHp,
+        maxHp: p.stats.maxHp,
         ready: p.ready,
         state: p.sim.state,
         stateTime: p.sim.stateTime,
@@ -331,7 +586,11 @@ export class Room {
         invulnerable: p.sim.invuln > 0,
         blocking: p.sim.state === 'BLOCK',
         dodgeCooldown: p.sim.dodgeCooldown,
+        attackSpeed: p.stats.attackSpeed,
         ping: p.ping,
+        levels: this.effectiveLevels(p),
+        tempLevels: p.tempLevels,
+        explore: p.explore,
       })),
     };
   }

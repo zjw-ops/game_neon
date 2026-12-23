@@ -2,13 +2,15 @@
  * 局域网联机冒烟测试（不需要浏览器）。
  * 用法：先启动 npm run server，再执行 node scripts/smoke-net.mjs
  *
- * 覆盖：加入房间 / 协议版本 / 角色选择 / 准备 / 倒计时 / 进入战斗 /
- *       输入驱动移动 / 快照下发 / 掉线还原。
+ * 覆盖：加入房间 / 协议版本 / 永久成长属性结算 / 竞技规则切换 / 角色选择 / 准备 /
+ *       倒计时 / 进入战斗 / 输入驱动移动 / 快照下发 / 命中事件 / 掉线还原 /
+ *       FULL MATCH 探索上报 / 准备门槛 / 临时强化合并结算 / 战斗统计 / 返回准备阶段。
  */
 import { WebSocket } from 'ws';
 
 const URL = process.env.NEON_WS ?? 'ws://127.0.0.1:8080';
 const ROOM = 'SMOKE';
+const VERSION = 3;
 
 const log = (...args) => console.log('  ', ...args);
 let failures = 0;
@@ -22,11 +24,13 @@ function check(name, condition, detail = '') {
   }
 }
 
-function connect(name) {
+function connect(name, levels, mode = 'CLASH', room = ROOM) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(URL);
-    const client = { name, ws, latest: null, welcome: null };
-    ws.on('open', () => ws.send(JSON.stringify({ t: 'join', room: ROOM, name, version: 1 })));
+    const client = { name, ws, latest: null, welcome: null, hits: [] };
+    ws.on('open', () =>
+      ws.send(JSON.stringify({ t: 'join', room, name, version: VERSION, levels, mode })),
+    );
     ws.on('message', (raw) => {
       const msg = JSON.parse(raw.toString());
       if (msg.t === 'welcome') {
@@ -34,6 +38,8 @@ function connect(name) {
         resolve(client);
       } else if (msg.t === 'snapshot') {
         client.latest = msg;
+      } else if (msg.t === 'hit') {
+        client.hits.push(msg.hit);
       } else if (msg.t === 'error') {
         reject(new Error(`${name}: ${msg.code} ${msg.message}`));
       }
@@ -43,10 +49,12 @@ function connect(name) {
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const meOf = (client) => client.latest?.players.find((p) => p.slot === client.welcome.slot);
 
 async function main() {
   log(`连接 ${URL} 房间 ${ROOM}`);
-  const a = await connect('ALPHA');
+  // hp 上报 99 级应被服务器收敛到上限 4 级（+40 最大生命值）
+  const a = await connect('ALPHA', { atk: 2, hp: 99 });
   const b = await connect('BRAVO');
 
   check('两名玩家都拿到 welcome', Boolean(a.welcome && b.welcome));
@@ -54,6 +62,29 @@ async function main() {
 
   await wait(200);
   check('房间内可见两名玩家', a.latest?.players.length === 2, `got ${a.latest?.players.length}`);
+
+  check('成长属性生效（生命强化 +40）', meOf(a)?.maxHp === 140, `maxHp ${meOf(a)?.maxHp}`);
+  check('未上报等级使用基础属性', meOf(b)?.maxHp === 100, `maxHp ${meOf(b)?.maxHp}`);
+  check('超上限等级被服务器收敛', meOf(a)?.maxHp === 140, `maxHp ${meOf(a)?.maxHp}`);
+
+  a.ws.send(JSON.stringify({ t: 'ruleset', mode: 'FAIR' }));
+  await wait(150);
+  check('公平竞技规则已同步', a.latest?.ruleset === 'FAIR', a.latest?.ruleset);
+  check('公平竞技标准化双方生命值', meOf(a)?.maxHp === 100 && meOf(b)?.maxHp === 100, `${meOf(a)?.maxHp}/${meOf(b)?.maxHp}`);
+
+  a.ws.send(JSON.stringify({ t: 'ruleset', mode: 'GROWTH' }));
+  await wait(150);
+  check('切回成长竞技恢复永久属性', a.latest?.ruleset === 'GROWTH' && meOf(a)?.maxHp === 140, `${a.latest?.ruleset} ${meOf(a)?.maxHp}`);
+
+  // 异常字段类型必须被服务器收敛，不能污染房间状态或使模拟崩溃
+  a.ws.send(JSON.stringify({ t: 'input', seq: 0, input: null }));
+  b.ws.send(JSON.stringify({ t: 'ready', ready: 'yes' }));
+  await wait(150);
+  check(
+    '异常输入与准备字段被安全收敛',
+    a.latest?.phase === 'LOBBY' && meOf(b)?.ready === false,
+    JSON.stringify({ phase: a.latest?.phase, ready: meOf(b)?.ready }),
+  );
 
   a.ws.send(JSON.stringify({ t: 'select', fighter: 'TITAN' }));
   b.ws.send(JSON.stringify({ t: 'select', fighter: 'VOLT' }));
@@ -142,12 +173,125 @@ async function main() {
   const afterHit = b.latest.players.find((p) => p.slot === b.welcome.slot).hp;
   check('攻击造成伤害', afterHit < beforeHit, `${beforeHit} -> ${afterHit}`);
 
+  // 攻击强化 2 级：TITAN 首段轻攻击伤害 16 + 2 = 18
+  check('攻击强化计入伤害结算', b.hits[0]?.damage === 18, JSON.stringify(b.hits[0]));
+
+  // 打击反馈依赖命中事件广播
+  check('服务器广播命中事件', b.hits.length > 0, `got ${b.hits.length}`);
+  const lastHit = b.hits.at(-1);
+  check(
+    '命中事件包含伤害与坐标',
+    Boolean(lastHit) && lastHit.damage > 0 && lastHit.attackerId === a.welcome.playerId && typeof lastHit.x === 'number',
+    JSON.stringify(lastHit),
+  );
+
   // 掉线后对手获胜
   a.ws.close();
   await wait(400);
   check('对手掉线判定 FORFEIT', b.latest.phase === 'RESULT' && b.latest.result?.reason === 'FORFEIT', JSON.stringify(b.latest.result));
+  const clashResult = b.latest?.result;
+  const attackerResult = clashResult?.players?.find((p) => p.slot === a.welcome.slot);
+  check(
+    '战斗统计记录出手、命中与连击',
+    Boolean(attackerResult?.stats) &&
+      attackerResult.stats.swings >= 1 &&
+      attackerResult.stats.hits >= 1 &&
+      attackerResult.stats.maxCombo >= 1,
+    JSON.stringify(attackerResult?.stats),
+  );
 
   b.ws.close();
+  await wait(200);
+
+  // ===== FULL MATCH（MILESTONE 06）=====
+  log('测试 FULL MATCH 流程');
+  const roomFull = 'SMOKEF';
+  const c = await connect('CHARLIE', { atk: 1 }, 'FULL', roomFull);
+  check('FULL MATCH 模式写入 welcome', c.welcome.mode === 'FULL', c.welcome.mode);
+  await wait(200);
+  check('FULL MATCH 房间模式同步', c.latest?.mode === 'FULL', c.latest?.mode);
+
+  c.ws.send(JSON.stringify({ t: 'ready', ready: true }));
+  await wait(150);
+  check('未上报探索结果不能准备', meOf(c)?.ready === false, String(meOf(c)?.ready));
+  c.ws.send(JSON.stringify({ t: 'ruleset', mode: 'FAIR' }));
+  await wait(100);
+  check('FULL MATCH 不允许切换到公平规则', c.latest?.ruleset === 'GROWTH', c.latest?.ruleset);
+
+  const report = {
+    score: 1820,
+    elapsedMs: 95000,
+    crystals: { BLUE: 4, PURPLE: 2, GOLD: 1 },
+    collected: 7,
+    puzzles: 3,
+    hiddenAreaFound: true,
+    skipped: 0,
+  };
+  c.ws.send(JSON.stringify({ t: 'explore', report }));
+  await wait(150);
+  check('探索结果已同步到快照', meOf(c)?.explore?.score === 1820, JSON.stringify(meOf(c)?.explore));
+
+  c.ws.send(JSON.stringify({ t: 'select', fighter: 'VOLT' }));
+  c.ws.send(JSON.stringify({ t: 'temp', levels: { hp: 2, atk: 2 } }));
+  await wait(150);
+  // 永久攻击 1 级 + 本场临时 2 级；生命临时 2 级 → 100 + 20 = 120
+  check('临时强化与永久成长合并结算', meOf(c)?.maxHp === 120, `maxHp ${meOf(c)?.maxHp}`);
+  check('临时强化等级已同步', meOf(c)?.tempLevels?.hp === 2, JSON.stringify(meOf(c)?.tempLevels));
+
+  const d = await connect('DELTA', { hp: 1 }, 'FULL', roomFull);
+  await wait(200);
+  check('对手加入同一 FULL MATCH 房间', d.latest?.mode === 'FULL' && d.latest?.players.length === 2);
+  d.ws.send(JSON.stringify({ t: 'explore', report: { ...report, score: 1500, crystals: { BLUE: 2, PURPLE: 1, GOLD: 0 } } }));
+  await wait(120);
+  check('双方探索结果互相可见', d.latest.players.every((p) => Boolean(p.explore)), JSON.stringify(d.latest.players.map((p) => p.explore?.score)));
+
+  c.ws.send(JSON.stringify({ t: 'ready', ready: true }));
+  await wait(150);
+  check('单人准备不触发 FULL MATCH 开赛', c.latest?.phase === 'LOBBY', c.latest?.phase);
+  d.ws.send(JSON.stringify({ t: 'ready', ready: true }));
+  await wait(250);
+  check('FULL MATCH 双方准备后进入倒计时', c.latest?.phase === 'COUNTDOWN', c.latest?.phase);
+  await wait(3400);
+  check('FULL MATCH 进入战斗', c.latest?.phase === 'COMBAT', c.latest?.phase);
+
+  d.ws.close();
+  await wait(400);
+  const fullResult = c.latest?.result;
+  check(
+    'FULL MATCH 掉线判定 FORFEIT',
+    c.latest?.phase === 'RESULT' && fullResult?.reason === 'FORFEIT',
+    JSON.stringify(fullResult),
+  );
+  check(
+    '结算包含比赛模式与用时',
+    fullResult?.mode === 'FULL' && typeof fullResult?.matchTime === 'number',
+    JSON.stringify({ mode: fullResult?.mode, time: fullResult?.matchTime }),
+  );
+  const cp = fullResult?.players?.find((p) => p.slot === c.welcome.slot);
+  check(
+    '结算正确统计战斗数据',
+    Boolean(cp?.stats) &&
+      cp.stats.hp === cp.hp &&
+      cp.stats.maxHp === 120 &&
+      typeof cp.stats.totalDamage === 'number' &&
+      typeof cp.stats.maxCombo === 'number' &&
+      typeof cp.stats.dodges === 'number' &&
+      typeof cp.stats.blocks === 'number',
+    JSON.stringify(cp?.stats),
+  );
+  check('结算保留探索结果', cp?.explore?.score === 1820, JSON.stringify(cp?.explore));
+
+  c.ws.send(JSON.stringify({ t: 'reset' }));
+  await wait(200);
+  check(
+    '结算后可返回准备阶段（保留探索、清空临时强化）',
+    c.latest?.phase === 'LOBBY' &&
+      meOf(c)?.explore?.score === 1820 &&
+      meOf(c)?.tempLevels?.hp === 0 &&
+      meOf(c)?.maxHp === 100,
+    JSON.stringify({ phase: c.latest?.phase, temp: meOf(c)?.tempLevels, hp: meOf(c)?.maxHp }),
+  );
+  c.ws.close();
   await wait(200);
 
   console.log('');

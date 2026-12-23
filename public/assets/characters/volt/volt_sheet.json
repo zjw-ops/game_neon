@@ -1,0 +1,29 @@
+{
+  "image": "characters/volt/volt_sheet.png",
+  "frameWidth": 192,
+  "frameHeight": 160,
+  "baselineY": 152,
+  "scale": 0.2769857433808554,
+  "frames": {
+    "run": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "idle": [
+      6,
+      7
+    ],
+    "jump": [
+      8,
+      9,
+      10
+    ],
+    "fall": [
+      11
+    ]
+  }
+}

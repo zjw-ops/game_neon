@@ -21,11 +21,16 @@
 | --- | --- | --- |
 | 01 — CORE FOUNDATION | ✅ 已完成 | 场景流程、输入系统、局域网联机、服务器权威移动与比赛流程 |
 | 02 — COMBAT PROTOTYPE | ✅ 已完成 | 轻攻击三段连击、重攻击、闪避、格挡、伤害与击退判定、KO 胜负 |
-| 03 — COMBAT FEEDBACK | ❌ 未开始 | HitStop、剑刃拖尾、命中特效、音效 |
-| 04 — CRYSTAL HUNT | ❌ 未开始 | 仅菜单占位与区域配置([exploration.config.ts](./src/config/exploration.config.ts)) |
-| 05 — PROGRESSION | ❌ 未开始 | 晶块库、属性升级、存档 |
-| 06 — INTEGRATION | ❌ 未开始 | FULL MATCH |
-| 07 — POLISH | ❌ 未开始 | UI / 音效 / 动画 / 性能 |
+| 03 — COMBAT FEEDBACK | ✅ 已完成 | HitStop、刀光拖尾与剑气波、命中火花、伤害数字、震屏；WebAudio 程序化音效 |
+| 04 — CRYSTAL HUNT | ✅ 已完成 | 五区连续探索、地图碰撞、晶块收集、能源/相位/机械核心谜题、跳区、计分与独立玩家存档 |
+| 05 — PROGRESSION | ✅ 已完成 | 晶块库存、六项属性升级、成长上限与存档完整性校验、成长/公平两套竞技规则 |
+| 06 — INTEGRATION | ✅ 已完成 | FULL MATCH 完整流程：比赛模式探索 → 探索成绩与比赛晶块奖励 → 赛前准备（永久成长 + 本场临时强化分开） → 联机战斗 → 综合结算（伤害/连击/命中率/闪避/格挡/用时） |
+| 07 — POLISH | ✅ 已完成 | 全代码骨骼角色与状态机动画、刀光/剑气/火花特效池、音效库与静音、输入缓冲、碰撞修复、UI 统一、帧率与多分辨率验证 |
+| 美术垂直切片 | 🟡 进行中 | ENERGY LAB 实验室场景、可拼接地板/墙体、VOLT、晶块、基础 UI、晶块收集特效（主菜单 **ART SLICE**，见 §11.6） |
+
+CRYSTAL HUNT 当前操作：`A / D` 移动，`W / SPACE / ↑` 跳跃，`E` 交互，`TAB` 跳过当前区域，`ESC` 保存并退出。区域跳过需要先等待解锁，并会扣除分数。不同玩家名使用独立存档；关闭页面后可从档案页继续未完成区域。
+
+FULL MATCH 当前流程（主菜单 **FULL MATCH** → 连接房间，两台设备填写相同房间号）：双方各自按 `ENTER` 进入比赛模式探索关卡（全新一轮、不读写永久档案）→ 完成后探索得分与三色晶块作为本场奖励上报服务器 → 赛前准备界面用 `↑ ↓` 选择强化、`ENTER` 消耗比赛晶块购买临时强化、`← →` 切换角色、`SPACE` 准备（未完成探索不能准备）→ 双方准备后进入 NEON CLASH 战斗 → 结算界面显示胜负、`TOTAL DAMAGE / MAX COMBO / ACCURACY / DODGE / BLOCK / HP LEFT / MATCH TIME` 与双方探索成绩；`ENTER` 再来一局、`R` 返回角色选择（保留探索结果、清空临时强化并返还比赛晶块）、`ESC` 返回主菜单。比赛奖励与临时强化仅属于本场比赛，不写入永久档案。
 
 ## 快速开始
 
@@ -43,6 +48,9 @@ npm run dev:all
 npm run server
 npm run typecheck
 node scripts/smoke-net.mjs   # 需先启动服务器
+
+# 重建美术垂直切片素材(AI 原图 → public/assets)
+node scripts/build-art-slice.mjs
 ```
 
 ## 仓库结构
@@ -164,6 +172,14 @@ NEON RUSH 是一款以双人竞技为核心的 2D 科幻动作游戏。
 5. 完成战斗并进行最终结算。
 
 注意：永久角色成长与单场比赛奖励需要分开存储。
+
+当前实现（MILESTONE 06）：
+
+- 房间模式由第一名玩家加入时确定（`CLASH` / `FULL`）；FULL MATCH 不允许切换到公平规则，始终按「永久成长 + 本场临时强化」结算属性。
+- 探索阶段通过 `explore` 消息上报 `ExplorationReport`（得分、用时、三色晶块、谜题、隐藏区域、跳区），服务器做数值验证并随快照广播；未上报探索结果不能准备。
+- 赛前准备阶段通过 `temp` 消息上报本场临时强化等级；临时强化消耗本场探索获得的晶块，与永久档案完全分开，每项仍受等级上限约束。
+- 战斗统计由服务器权威累计：总伤害、有效命中、出手次数、最大连击、闪避次数、成功格挡次数与剩余生命；结算随 `MatchResult` 下发。
+- 结算界面提供再来一局（`ENTER`）、返回角色选择（`R`，保留探索结果并清空临时强化）、返回主菜单（`ESC`）。
 
 ---
 
@@ -399,57 +415,49 @@ CRYSTAL HUNT 是游戏的探索解谜阶段。
 | DEF      | 0%    |
 | DODGE CD | 2.0 秒 |
 
-所有数值都应当配置化，避免写死在角色代码中。
+所有数值都应当配置化，避免写死在角色代码中。实际实现中两名角色拥有各自的基础数值(见 [balance.ts](./shared/balance.ts) 与 5.4),上表为成长幅度与量级的参照基准。
 
 ## 4.4 晶块升级
 
-采用资源消耗式升级。
+采用资源消耗式升级。升级配置集中在 [progression.ts](./shared/progression.ts),客户端与服务器共用同一份数值。
 
-示例：
+当前实现:
 
-| 升级项目    | 消耗资源    | 效果        |
-| ------- | ------- | --------- |
-| 攻击强化 I  | 10 蓝色晶块 | 攻击力 +1    |
-| 攻击强化 II | 20 蓝色晶块 | 攻击力 +2    |
-| 速度强化 I  | 10 紫色晶块 | 移动速度 +5   |
-| 生命强化 I  | 10 黄色晶块 | 最大生命值 +10 |
-| 防御强化 I  | 20 黄色晶块 | 伤害减免 +2%  |
+| 升级项目   | 消耗资源（逐级累加）    | 每级效果      | 等级上限 |
+| ------ | ------------- | --------- | ---- |
+| 攻击强化   | 蓝 2 / 3 / 4 / 5 | 攻击力 +1    | 4    |
+| 攻速强化   | 蓝 2 / 3 / 4 / 5 | 攻击速度 +4%  | 4    |
+| 速度强化   | 紫 1 / 2 / 3    | 移动速度 +5   | 3    |
+| 闪避强化   | 紫 1 / 2 / 3    | 闪避冷却 −0.1s | 3    |
+| 生命强化   | 金 1 / 2 / 3 / 4 | 最大生命值 +10 | 4    |
+| 防御强化   | 金 2 / 4 / 6 / 8 | 伤害减免 +2%  | 4    |
 
-实际升级成本和数值需要进行平衡测试。
+升级等级归属于玩家档案,对该玩家使用的两个角色同时生效;晶块库存在 CRYSTAL HUNT 结算时自动入库。
 
 ## 4.5 成长限制
 
-必须设置：
-
-- 属性升级上限。
-
-- 每次升级的资源消耗。
-
-- 属性数值验证。
-
-- 存档完整性检查。
+- 属性升级上限:见上表的等级上限,升级到顶后不可继续购买。
+- 每次升级的资源消耗:逐级递增,存入档案时扣减库存。
+- 属性数值验证:服务器收到客户端上报的等级后调用 `sanitizeLevels` 收敛为 `0 ~ maxLevel` 的整数;攻速上限 150%、减伤上限 50%、闪避冷却下限 0.8s。
+- 存档完整性检查:读档时校验版本、字段类型与上限,非法值回落到安全默认值;旧版档案自动迁移。
 
 禁止属性无限增长。
 
 ## 4.6 竞技公平
 
-由于晶块强化永久保存，竞技模式必须考虑玩家之间的成长差异。
+竞技模式提供两套属性规则,在大厅按 `M` 切换,服务器在快照中广播当前规则:
 
-建议提供两套属性规则：
+**成长竞技模式(默认)**
 
-**成长竞技模式**
-
-使用玩家当前永久属性。
-
-适合长期成长和角色养成。
+使用玩家当前永久属性,适合长期成长和角色养成。
 
 **公平竞技模式**
 
-将双方属性标准化到相同的竞技基准。
+服务器忽略双方上报的成长等级,将属性标准化为角色的基础数值。
 
 保留角色武器特色和战斗操作差异。
 
-这样既保留成长价值，也不会让新玩家完全无法参与竞技。
+切换规则会清空双方的准备状态,避免在不知情的情况下开赛。
 
 ---
 
@@ -687,6 +695,8 @@ HEAVY BLADE
 
 避免出现攻击动画、移动动画和受击动画同时冲突的问题。
 
+当前实现：角色动画由 `src/art/FighterRig.ts` 纯代码矢量骨架绘制（非精灵图），直接读取快照中的 `state / attack(phase, stage) / stateTime / attackSpeed` 按阶段权重插值计算关节姿态，保证两端动作与服务器判定严格同步。VOLT 为青蓝能量刃轻装造型，TITAN 为紫甲双角重剑造型；大厅与升级界面的角色预览同样使用该骨架。
+
 ---
 
 # 7. 打击感系统
@@ -790,6 +800,14 @@ NEON CLASH 的打击感是最重要的开发重点之一。
 - 战斗结束音效。
 
 音效应当与攻击动画同步。
+
+当前实现（`src/systems/AudioManager.ts`）：以上音效全部使用 WebAudio 合成实现，并与判定/动作同步——挥剑在进入 `ACTIVE` 判定帧时触发（轻重音色区分、轻攻击三段音高递进），命中带连击音高递进，格挡为金属泛音，另有跳跃、落地、3-2-1 倒计时、FIGHT 开场音、胜利/失败旋律与 UI 移动/确认音。音效按类型做重叠限频；按 `M` 可切换静音并持久化到本地存储。
+
+## 7.8 视觉反馈实现说明（MILESTONE 07）
+
+- 刀光与剑气波、命中闪光、几何碎片火花、冲击环、格挡护盾、闪避残影速度线由 `src/art/BattleEffects.ts` 统一绘制在两张常驻 `Graphics` 上（`ADD` 混合），不在命中时反复创建/销毁粒子发射器或贴图。
+- 剑刃拖尾由 `FighterRig` 按真实刀根/刀尖位置逐帧采样绘制。
+- 伤害数字对连续命中做水平与高度错位，避免多个数字重叠成一团。
 
 ---
 
@@ -936,27 +954,21 @@ MATCH TIME
 当前实现的主菜单([MainMenuScene.ts](./src/scenes/MainMenuScene.ts))包括:
 
 - **NEON CLASH** — 已开放,进入连接界面开始局域网对战
-- **CRYSTAL HUNT** — 未开放(MILESTONE 04)
-- **FULL MATCH** — 未开放(MILESTONE 06)
-- **UPGRADE** — 未开放(MILESTONE 05)
+- **CRYSTAL HUNT** — 已开放,进入探索档案页(选择 / 新建玩家、继续未完成区域)
+- **FULL MATCH** — 已开放,进入连接界面开始完整比赛(比赛模式探索 → 赛前成长准备 → 1V1 对战 → 综合结算)
+- **UPGRADE** — 已开放,进入角色成长界面(晶块库存、属性升级、升级后属性预览)
 
 未实现入口在菜单中明确标注「未开放」,不使用空壳界面。CHARACTER / SETTINGS 将在对应功能落地后加入。
 
 ## 10.2 角色成长界面
 
-显示：
+[UpgradeScene.ts](./src/scenes/UpgradeScene.ts) 已实现:
 
-- 角色立绘。
-
-- 当前属性。
-
-- 晶块库存。
-
-- 升级项目。
-
-- 升级成本。
-
-- 升级后的属性变化。
+- 角色预览与玩家名切换(TAB 输入玩家名,不同玩家名数据互相独立)。
+- 当前属性与升一级后的属性变化。
+- 三类晶块库存。
+- 六项升级项目、已升级格数与下一级成本;库存不足时成本标红。
+- `↑ ↓` 选择项目、`ENTER` 升级、`← →` 切换角色预览、`ESC` 返回主菜单。
 
 ## 10.3 战斗 HUD
 
@@ -992,73 +1004,83 @@ HUD 必须清晰，不能遮挡主要战斗区域。
 
 ## 11.1 总体风格
 
-NEON RUSH 使用统一的 2D 像素风科幻美术。
+NEON RUSH 使用统一的 **Premium 2D Sci-Fi Arcade** 美术风格（完整规范见 [art.md](art.md)）。
 
 关键词：
 
-- Cyberpunk
+- Futuristic Industrial
 
-- Neon
+- Stylized Digital Illustration
 
-- Sci-Fi
+- Geometric Design
 
-- Pixel Art
+- Controlled Neon Lighting
 
-- Arcade
+- Clean Silhouette
 
-- Futuristic Ruins
+- Dynamic Combat VFX
 
-避免：
+- High Contrast Composition
 
-- 过度复杂的背景。
+禁止：
 
-- 过多颜色混用。
+- 8-bit / 16-bit Pixel Art、低分辨率像素化角色。
 
-- 不统一的角色比例。
+- Q 版卡通人物、卡通描边。
 
-- 不同素材之间画风冲突。
+- 大面积无意义霓虹描边、满屏随机粒子、过度模糊的光晕。
 
-- 低分辨率模糊素材。
+- 不同素材之间明显不一致的透视与光照。
+
+- 过度写实的照片拼贴。
 
 ## 11.2 颜色规范
 
-| 用途   | 主色           |
-| ---- | ------------ |
-| 玩家 A | Cyan         |
-| 玩家 B | Magenta      |
-| 能源晶块 | Blue         |
-| 相位晶块 | Purple       |
-| 防护晶块 | Gold         |
-| 背景   | Dark Navy    |
-| UI   | White / Cyan |
+所有素材必须使用 art.md §2 的精确色值（代码中见 [src/config/art.config.ts](src/config/art.config.ts)）。
+
+| 类别   | 名称              | HEX       | 用途        |
+| ---- | --------------- | --------- | --------- |
+| 基础环境 | Space Black     | `#10151E` | 场景暗部      |
+| 基础环境 | Industrial Dark | `#202B38` | 金属结构      |
+| 基础环境 | Steel Blue Gray | `#39485A` | 工业设备      |
+| 基础环境 | Deep Navy       | `#111D30` | 背景        |
+| 基础环境 | Light Gray      | `#AEBBCB` | 中性细节      |
+| 角色能量 | Volt Cyan       | `#00D9FF` | VOLT 主色   |
+| 角色能量 | Volt Blue       | `#168BFF` | VOLT 辅助色  |
+| 角色能量 | Titan Purple    | `#965BFF` | TITAN 主色  |
+| 角色能量 | Titan Violet    | `#7138D8` | TITAN 辅助色 |
+| 角色能量 | Energy White    | `#F4F7FF` | 能量核心高亮    |
+| 功能强调 | Reward Gold     | `#F5C451` | 奖励和晶块     |
+| 功能强调 | Danger Red      | `#FF5D72` | 危险和伤害     |
+| 功能强调 | Success Green   | `#65E6A5` | 成功反馈      |
 
 ## 11.3 角色素材
 
-每名角色需要：
+每名角色至少需要（art.md §5.3）：
 
-- Idle Animation
+- Idle
 
-- Run Animation
+- Run
 
-- Jump Animation
+- Jump
 
-- Fall Animation
+- Fall
 
-- Light Attack Animation
+- Light Attack
 
-- Heavy Attack Animation
+- Heavy Attack
 
-- Dodge Animation
+- Dodge
 
-- Block Animation
+- Guard
 
-- Hit Animation
+- Hurt
 
-- Knockback Animation
+- Defeat
 
-- Death Animation
+动画必须保持统一比例、统一身体结构、统一武器尺寸、统一光照方向和统一轮廓特征。
 
-动画必须保持角色比例、武器位置和轮廓一致。
+**禁止用简单旋转静态图片代替动画。**
 
 ## 11.4 特效素材
 
@@ -1082,21 +1104,57 @@ NEON RUSH 使用统一的 2D 像素风科幻美术。
 
 ## 11.5 美术生成原则
 
-AI 生成素材时必须：
+AI 只负责生成美术素材，不直接决定游戏地图逻辑（art.md §10）。流程：
 
-1. 保持统一像素尺寸。
+```
+Art Direction → AI Asset Generation → Image Editing → Sprite Sheet / Texture Atlas
+→ Tiled Map Assembly → Phaser Integration → Visual QA
+```
 
-2. 使用一致的角色比例。
+所有 AI 提示词必须包含：统一的 NEON RUSH 美术风格、明确的素材用途、明确的视角、明确的光照方向、明确的颜色范围、明确的背景要求、明确的透明度要求、明确的素材尺寸或比例。
 
-3. 保持固定视角。
+禁止在一次生成中同时要求 AI 生成整张地图、角色和所有特效。角色素材与游戏背景必须分开生成。
 
-4. 不随意改变武器形状。
+## 11.6 美术垂直切片（Vertical Slice）
 
-5. 避免背景混入角色素材。
+art.md §13「第一阶段验收目标」对应的可运行切片，入口：主菜单 **ART SLICE**（场景 [src/scenes/ArtSliceScene.ts](src/scenes/ArtSliceScene.ts)）。
 
-6. 动画帧保持角色轮廓一致。
+包含内容：
 
-7. 角色素材与游戏背景分开生成。
+- 一个完整的 ENERGY LAB 实验室场景（Tiled JSON 地图，44×12 tile，64×64）。
+- 一套可拼接地板与墙体 tileset（[public/assets/tilesets/lab_tiles.png](public/assets/tilesets/lab_tiles.png)，27 个 tile，纯矢量绘制：渐变金属、观察窗、通风口、门、管道、壁灯、顶部桁架）。
+- 一个 VOLT 角色：**不使用精灵图**，由 [src/art/VoltRig.ts](src/art/VoltRig.ts) 用代码实时绘制分层矢量骨架，并按运动状态实时计算关节角度（Idle / Run / Jump / Fall / 轻斩 / 重斩）。
+- 刀光与剑气特效：[src/art/SliceFx.ts](src/art/SliceFx.ts) 代码实时绘制——轻斩月牙弧 + 方向性线条 + 菱形火花、重斩月牙剑气波投射物、刀刃拖尾。
+- 一个蓝色能源晶块收集物（AI 生成图抠像）。
+- 一套基础 UI（[src/ui/SliceHud.ts](src/ui/SliceHud.ts)）。
+- 一套晶块收集特效（代码绘制：高亮 → 几何碎片向中心聚集 → 环形能量反馈 → 白色核心菱形闪光 + UI 反馈）。
+- 实验室装饰（能源罐、能源核心、实验台、控制面板）由 [src/art/LabProps.ts](src/art/LabProps.ts) 代码绘制，并带脉动光效。
+- 三层视差（远景 / 中景 / 近景）+ 地图图层 BackDecoration / Ground / Collision / Objects / Foreground / VFX。
+
+操作：`A / D` 或 `← / →` 移动，`W / 空格 / ↑` 跳跃，`J` 轻斩，`K` 重斩（释放剑气波），`R` 重置场景，`ESC` 返回主菜单。
+
+### 素材管线
+
+AI 原图保存在 `assets_src/ai/`（不参与运行时），处理后的运行时素材输出到 `public/assets/`。角色、刀光/剑气、晶块收集特效与实验室装饰均由游戏代码实时绘制，不经过素材管线：
+
+```bash
+npm install            # 素材脚本依赖 sharp（devDependency）
+node scripts/build-art-slice.mjs
+```
+
+| 脚本                              | 作用                                              |
+| ------------------------------- | ----------------------------------------------- |
+| `scripts/art/common.mjs`        | 品红抠像、碎屑过滤、裁剪、SVG 栅格化、网格拼图                      |
+| `scripts/art/build-objects.mjs` | 晶块（AI 图抠像）                                       |
+| `scripts/art/build-backgrounds.mjs` | 远景 / 中景（AI 图，左右镜像保证循环无缝）与近景剪影条（矢量绘制）        |
+| `scripts/art/build-tiles.mjs`   | 模块化 tileset：纯矢量 SVG 绘制（渐变金属、高光、倒角、克制的青色能量线）      |
+| `scripts/art/build-map.mjs`     | 生成 Tiled JSON 地图 `public/assets/maps/energy_lab.json` |
+
+### 当前限制
+
+- 切片使用 AI 背景/晶块 + 代码矢量绘制的混合方案；MILESTONE 07 起全局 `pixelArt` 已改为 `false`（矢量角色与特效使用线性渲染，避免取整抖动）。
+- VOLT 已实现 Idle / Run / Jump / Fall / 轻斩 / 重斩，闪避、格挡、受击、倒地动作属于后续里程碑。
+- 早期切片遗留的 `public/assets/characters/`、`public/assets/environments/`、`public/assets/vfx/` 图片已不再被 `ArtSliceScene` 引用。
 
 ---
 
@@ -1113,8 +1171,9 @@ AI 生成素材时必须：
 | 模拟   | 自研固定步长运动模拟(`shared/simulation.ts`) |
 | 联机   | 服务器权威 + 客户端本地预测 + 快照插值 |
 | UI   | Phaser 场景 UI + HTML DOM 表单         |
-| 本地存档 | LocalStorage(仅连接参数;成长存档待 MILESTONE 05) |
-| 音效   | Phaser Sound(待 MILESTONE 03)          |
+| 本地存档 | LocalStorage(连接参数、探索进度、探索最佳成绩、晶块库存与永久升级等级) |
+| 音效   | WebAudio 程序化合成音效(无外部音频资源,带限频与静音持久化) |
+| 美术素材 | AI 背景/晶块 + 代码矢量绘制（角色、刀光/剑气、特效、装饰、tileset） |
 
 ## 12.2 项目结构(实际)
 
@@ -1122,33 +1181,58 @@ AI 生成素材时必须：
 game_neon/
 ├── shared/                  # 客户端与服务器共用,无运行时依赖
 │   ├── balance.ts           # 角色数值、竞技场常量、tick / snapshot 频率
+│   ├── progression.ts       # 晶块类型、升级轨道/成本/上限、属性结算与竞技规则
 │   ├── protocol.ts          # 通信协议与 PROTOCOL_VERSION
-│   └── simulation.ts        # 运动模拟(权威端与预测端同一实现)
+│   └── simulation.ts        # 战斗模拟(权威端与预测端同一实现,入口参数为结算后的属性表)
 ├── server/
 │   ├── index.ts             # HTTP 静态托管 + WebSocket 接入 + 房间管理
-│   └── Room.ts              # 房间状态机、固定步长主循环、快照广播
+│   └── Room.ts              # 房间状态机、固定步长主循环、等级校验、属性结算与快照广播
 ├── src/
 │   ├── main.ts              # 场景注册
 │   ├── config/
 │   │   ├── game.config.ts   # Phaser 配置(1280x720 FIT)
 │   │   ├── controls.config.ts
 │   │   ├── balance.config.ts  # 再导出 shared/balance
-│   │   └── exploration.config.ts  # CRYSTAL HUNT 区域配置(暂未接入场景)
+│   │   ├── exploration.config.ts  # CRYSTAL HUNT 区域、评分与跳区规则配置
+│   │   └── art.config.ts      # art.md 色板、UI 字体与美术垂直切片参数
 │   ├── scenes/
 │   │   ├── BootScene.ts     # 生成程序化纹理
 │   │   ├── MainMenuScene.ts
 │   │   ├── ConnectScene.ts  # 填写主机地址/房间号/玩家名
-│   │   ├── LobbyScene.ts    # 选角与准备
-│   │   └── NeonClashScene.ts # 竞技场渲染与本地预测
+│   │   ├── LobbyScene.ts    # NEON CLASH 选角与准备
+│   │   ├── FullMatchScene.ts # FULL MATCH 探索结果、赛前准备与临时强化
+│   │   ├── NeonClashScene.ts # 竞技场渲染与本地预测
+│   │   ├── ExploreProfileScene.ts # 探索档案、角色与继续入口
+│   │   ├── CrystalHuntScene.ts # 五区探索、谜题、计分与结算
+│   │   ├── UpgradeScene.ts  # 晶块库存与属性升级
+│   │   └── ArtSliceScene.ts # 美术垂直切片(art.md §13 第一阶段验收目标)
+│   ├── art/
+│   │   ├── FighterRig.ts    # VOLT / TITAN 通用代码骨骼与全状态动画(战斗/探索/大厅/预览共用)
+│   │   ├── BattleEffects.ts # 刀光/剑气/火花/护盾/残影特效池(常驻 Graphics 绘制)
+│   │   ├── VoltRig.ts       # VOLT 程序化骨架(ArtSlice 使用)
+│   │   ├── SliceFx.ts       # 切片刀光/剑气/晶块收集特效
+│   │   └── LabProps.ts      # 能源罐/核心/实验台/控制台等程序化装饰
 │   ├── systems/
 │   │   ├── NetworkManager.ts# WebSocket 单例
-│   │   └── InputManager.ts  # 键盘采集(边沿信号)
+│   │   ├── InputManager.ts  # 键盘采集(边沿事件 + 110ms 输入缓冲,过滤自动重复)
+│   │   ├── AudioManager.ts  # WebAudio 程序化音效(含静音持久化)
+│   │   ├── FullMatchStore.ts # FULL MATCH 本场会话状态(探索奖励与临时强化,不写入永久档案)
+│   │   └── ExplorationStore.ts # 玩家独立存档:探索进度、晶块库存、升级等级
 │   ├── ui/
-│   │   └── CombatHUD.ts     # 血量 / 计时 / 倒计时 / 结算
+│   │   ├── CombatHUD.ts     # 平滑血条/闪避冷却/实时连击/计时/结算统计面板
+│   │   └── SliceHud.ts      # 美术垂直切片基础 UI(Minimal Futuristic)
 │   └── utils/
 │       └── textures.ts      # 程序化占位纹理
+├── assets_src/ai/           # AI 生成原图(不参与运行时,素材管线输入)
+├── public/assets/           # 运行时素材(ArtSliceScene 实际使用)
+│   ├── tilesets/            # 模块化地板 / 墙体 tileset(纯矢量绘制)
+│   ├── maps/                # Tiled JSON 地图
+│   ├── objects/crystals/    # 晶块
+│   └── backgrounds/         # far / middle / foreground 视差层
 ├── scripts/
-│   └── smoke-net.mjs        # 无浏览器联机冒烟测试
+│   ├── smoke-net.mjs        # 无浏览器联机冒烟测试
+│   ├── build-art-slice.mjs  # 一键重建美术切片素材
+│   └── art/                 # 素材管线各步骤(抠像、tileset、背景、地图)
 ├── index.html
 ├── package.json
 ├── tsconfig.json
@@ -1169,7 +1253,10 @@ game_neon/
 - **客户端预测**:本地用同一份 `stepSim` 即时推进;与快照偏差超过阈值(70px / 110px)才强制对齐。
 - **远端插值**:对手位置按 30Hz 快照插值,抵消抖动。
 - **掉线处理**:战斗中掉线判对手 `FORFEIT` 获胜;其余阶段回到等待。
-- **协议版本**:`PROTOCOL_VERSION` 不一致时拒绝加入,并提示刷新页面。
+- **成长同步**:加入房间时客户端上报永久升级等级,服务器用 `sanitizeLevels` 收敛后按当前竞技规则结算属性;快照回传 `levels / maxHp / attackSpeed`,客户端本地预测使用同一份结算结果。
+- **FULL MATCH 同步**:房间 `mode` 随 `welcome` 与快照下发;客户端通过 `explore` 上报本场探索结果、`temp` 上报本场临时强化,服务器用 `combineLevels` 合并「永久成长 + 本场临时强化」后收敛到等级上限并结算属性;`reset` 让双方从结算返回赛前准备阶段(保留探索结果、清空临时强化)。
+- **战斗统计**:服务器在模拟循环中按状态机起手识别出手与闪避,按命中/格挡事件累计伤害、有效命中、连击与格挡,最终随 `MatchResult` 下发。
+- **协议版本**:`PROTOCOL_VERSION` 不一致时拒绝加入,并提示刷新页面(当前为 3)。
 
 ---
 
@@ -1303,25 +1390,21 @@ game_neon/
 
 ## MILESTONE 05 — PROGRESSION
 
-目标：实现永久成长。
+目标：实现永久成长（✅ 已完成）。
 
-任务：
+实现：
 
-- 晶块库存。
-
-- 属性升级。
-
-- 升级成本。
-
-- 属性上限。
-
-- 玩家档案。
-
-- 存档系统。
+- 晶块库存:CRYSTAL HUNT 结算时按三色晶块入库。
+- 属性升级:六项升级轨道,配置集中在 `shared/progression.ts`。
+- 升级成本:逐级递增的晶块消耗。
+- 属性上限:每项等级上限 + 攻速/减伤/闪避冷却的硬性边界。
+- 玩家档案:同一玩家名共享库存与等级,不同玩家名互相独立。
+- 存档系统:LocalStorage 持久化,读档时做完整性校验与旧版迁移。
+- 竞技接入:大厅 `M` 切换成长/公平规则,服务器权威校验等级并结算属性。
 
 验收：
 
-- 升级后属性正确变化。
+- 升级后属性正确变化(界面预览与战斗结算一致)。
 
 - 重新启动游戏后数据保留。
 
@@ -1329,19 +1412,16 @@ game_neon/
 
 ## MILESTONE 06 — INTEGRATION
 
-目标：整合两个阶段。
+目标：整合两个阶段（✅ 已完成）。
 
-任务：
+实现：
 
-- 完成 FULL MATCH。
-
-- 探索成绩结算。
-
-- 成长阶段。
-
-- 进入竞技场。
-
-- 最终比赛结算。
+- 完整流程:主菜单 FULL MATCH → 连接界面(连接时上报玩家名对应的永久成长等级) → `FullMatchScene` 赛前阶段 → `CrystalHuntScene` 比赛模式探索 → 赛前临时强化准备 → NEON CLASH 战斗 → 结算界面。
+- 探索成绩结算:比赛模式探索全新开始且不写入本地档案/续关进度;完成时生成 `ExplorationReport`(得分、用时、三色晶块、谜题、隐藏区域、跳区)上报服务器并随快照同步给双方。
+- 成长阶段:永久成长来自玩家档案;本场探索获得的晶块仅作为比赛奖励用于购买临时强化;服务器合并两组等级并收敛到等级上限后结算属性。
+- 进入竞技场:服务器要求 FULL MATCH 双方都上报过探索结果并准备后进入倒计时与战斗;快照回传实际结算等级供客户端本地预测。
+- 最终比赛结算:服务器累计总伤害、有效命中、出手次数、最大连击、闪避次数、成功格挡、剩余生命与战斗用时;结算界面展示 `PLAYER 01 / PLAYER 02 / WINNER / TOTAL DAMAGE / MAX COMBO / ACCURACY / MATCH TIME` 及双方探索成绩,支持再来一局、返回角色选择、返回主菜单。
+- 冒烟测试:`scripts/smoke-net.mjs` 覆盖 FULL MATCH 的探索上报、准备门槛、临时强化结算、开赛、结算数据与返回准备阶段。
 
 验收：
 
@@ -1353,23 +1433,21 @@ game_neon/
 
 ## MILESTONE 07 — POLISH
 
-目标：正式游戏体验优化。
+目标：正式游戏体验优化（✅ 已完成）。
 
-任务：
+任务与实现：
 
-- 优化 UI。
-
-- 完善音效。
-
-- 完善角色动画。
-
-- 优化帧率。
-
-- 优化键盘输入。
-
-- 修复碰撞问题。
-
-- 测试不同分辨率。
+- 优化 UI:主菜单按 art.md 色板与无衬线字体重做（几何网格、选中描边与箭头标记）；战斗 HUD 新增平滑血条与金色残血拖尾、闪避冷却条与 `DODGE READY`、实时连击 `N HITS`、底部操作提示与 `M` 静音提示；结算面板展示完整战斗统计；大厅与升级界面预览角色统一为代码骨骼。
+- 完善音效:WebAudio 合成全套音效（轻重挥剑/三段音高、连击命中音高递进、金属格挡、闪避、跳跃/落地、倒计时/FIGHT、KO、胜负旋律、UI、晶块、相位），重叠限频，`M` 静音持久化。
+- 完善角色动画:`FighterRig` 纯代码骨架支持 IDLE 呼吸、MOVE 奔跑循环、JUMP/FALL、轻攻击三段（横斩/反斩/终结斩）、重攻击蓄力微颤与下劈、DODGE 低身突进、BLOCK 举剑与六边形能量盾、HIT 后仰、DEAD 倒地；刀光拖尾随真实刀尖轨迹。
+- 优化帧率:刀光/剑气/火花/护盾/残影全部合并到两张常驻 Graphics 按批绘制，消除每次命中的对象与粒子发射器创建销毁；关闭 `pixelArt`/`roundPixels` 避免矢量角色抖动。实测战斗 `actualFps` 约 102（高刷屏下 RAF 频率），全程稳定无掉帧与零控制台报错。
+- 优化键盘输入:`InputManager` 改为 `keydown` 事件驱动的边沿采集（过滤 `event.repeat`）+ 110ms 输入缓冲（覆盖 HitStop 与硬直期间按下的轻/重/跳/闪避）+ 窗口失焦与场景切换自动清理；探索跳跃增加 95ms 土狼时间与 115ms 跳跃缓冲。
+- 修复碰撞问题（`CrystalHuntScene` + `shared/simulation.ts`）：
+  - 平台原先只有视觉矩形没有物理体，现加入单向平台组（`processCallback` 过滤，只允许从上方落下时碰撞，下方可跳穿）；实测站立 `blocked.down=true`。
+  - 区域门原先未加入碰撞组导致可以直接穿过，现已加入 `solids`；实测未解锁门把玩家挡在 `x=2428`（门中心 `2464`）。
+  - 相位桥原先初始 `body.enable=true`（不解谜也能过桥），现初始关闭碰撞；实测未开启时穿过掉落（`body.bottom≈790`），`setPhaseVisual(true)` 后稳定站在桥顶（`body.bottom=588`）。
+  - 续关/跳区后门与相位桥的碰撞状态随 `skippedZones` 一并恢复；竞技场双方角色加入软身体碰撞，避免完全重叠。
+- 测试不同分辨率:维持 `Scale.FIT + CENTER_BOTH`（逻辑 1280×720），实测/模拟 1920×1080、1280×800、1024×700 三种窗口比例下画面均保持 16:9（约 1.778）且不超出视口。
 
 ---
 

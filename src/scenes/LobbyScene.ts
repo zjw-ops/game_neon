@@ -1,7 +1,8 @@
 import Phaser from 'phaser';
 import { FIGHTER_LABEL, type FighterKind } from '@shared/balance';
 import type { PlayerSnapshot, Snapshot } from '@shared/protocol';
-import { COLORS, BODY_TEXTURE, BLADE_TEXTURE, BODY_ORIGIN } from '@/utils/textures';
+import { COLORS } from '@/utils/textures';
+import FighterRig from '@/art/FighterRig';
 import { network } from '@/systems/NetworkManager';
 
 interface SlotView {
@@ -9,8 +10,8 @@ interface SlotView {
   name: Phaser.GameObjects.Text;
   fighter: Phaser.GameObjects.Text;
   ready: Phaser.GameObjects.Text;
-  body: Phaser.GameObjects.Image;
-  blade: Phaser.GameObjects.Image;
+  rig: FighterRig | null;
+  shownFighter: FighterKind | null;
   frame: Phaser.GameObjects.Rectangle;
 }
 
@@ -21,6 +22,7 @@ interface SlotView {
 export default class LobbyScene extends Phaser.Scene {
   private slots: SlotView[] = [];
   private roomText!: Phaser.GameObjects.Text;
+  private rulesetText!: Phaser.GameObjects.Text;
   private hintText!: Phaser.GameObjects.Text;
   private noticeText!: Phaser.GameObjects.Text;
   private leaving = false;
@@ -46,13 +48,21 @@ export default class LobbyScene extends Phaser.Scene {
       .setShadow(0, 0, '#22e6ff', 14, true, true);
 
     this.add
-      .text(width / 2, 104, '← → 切换角色    ENTER 准备/取消    ESC 离开房间', {
+      .text(width / 2, 104, '← → 切换角色    M 切换竞技规则    ENTER 准备/取消    ESC 离开房间', {
         fontFamily: 'Courier New, monospace',
         fontSize: '16px',
         color: '#8ff6ff',
       })
       .setOrigin(0.5)
       .setAlpha(0.75);
+
+    this.rulesetText = this.add
+      .text(width / 2, 134, '', {
+        fontFamily: 'Courier New, monospace',
+        fontSize: '15px',
+        color: '#ffd166',
+      })
+      .setOrigin(0.5);
 
     this.slots = [this.createSlot(0, width * 0.28, height * 0.48), this.createSlot(1, width * 0.72, height * 0.48)];
 
@@ -80,6 +90,7 @@ export default class LobbyScene extends Phaser.Scene {
       network.off('snapshot', this.handleSnapshot, this);
       network.off('notice', this.handleNotice, this);
       network.off('status', this.handleStatus, this);
+      for (const s of this.slots) s.rig?.destroy();
     });
 
     const keyboard = this.input.keyboard;
@@ -93,6 +104,7 @@ export default class LobbyScene extends Phaser.Scene {
     });
     keyboard?.on('keydown-A', () => this.cycleFighter(-1));
     keyboard?.on('keydown-D', () => this.cycleFighter(1));
+    keyboard?.on('keydown-M', () => this.toggleRuleset());
     keyboard?.on('keydown-ENTER', (e: KeyboardEvent) => {
       e.preventDefault();
       this.toggleReady();
@@ -110,10 +122,6 @@ export default class LobbyScene extends Phaser.Scene {
       .rectangle(0, 0, 420, 340, 0x0b1230, 0.85)
       .setStrokeStyle(2, slot === 0 ? 0x22e6ff : 0xff4bd8, 0.7);
     root.add(frame);
-
-    const body = this.add.image(-90, 130, BODY_TEXTURE.VOLT).setOrigin(BODY_ORIGIN.VOLT.x, BODY_ORIGIN.VOLT.y);
-    const blade = this.add.image(-60, 40, BLADE_TEXTURE.VOLT).setOrigin(0, 0.5);
-    root.add([body, blade]);
 
     const name = this.add
       .text(0, -150, 'WAITING…', {
@@ -138,7 +146,29 @@ export default class LobbyScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     root.add([name, fighter, ready]);
-    return { root, name, fighter, ready, body, blade, frame };
+    return { root, name, fighter, ready, rig: null, shownFighter: null, frame };
+  }
+
+  override update(time: number, delta: number): void {
+    for (const view of this.slots) {
+      if (!view.rig || !view.shownFighter) continue;
+      if (!view.rig.root.visible) continue;
+      view.rig.update(time, delta, {
+        fighter: view.shownFighter,
+        x: view.root.x - 105,
+        y: view.root.y + 116,
+        vx: 0,
+        vy: 0,
+        facing: 1,
+        grounded: true,
+        state: 'IDLE',
+        stateTime: 0,
+        attack: null,
+        attackSpeed: 1,
+        invulnerable: false,
+        scale: 1.55,
+      });
+    }
   }
 
   private myState(): PlayerSnapshot | undefined {
@@ -160,6 +190,11 @@ export default class LobbyScene extends Phaser.Scene {
     network.sendReady(!me.ready);
   }
 
+  /** 成长竞技使用永久属性；公平竞技把双方标准化到同一基准。 */
+  private toggleRuleset(): void {
+    network.sendRuleset(network.ruleset === 'FAIR' ? 'GROWTH' : 'FAIR');
+  }
+
   private leave(): void {
     if (this.leaving) return;
     this.leaving = true;
@@ -176,6 +211,13 @@ export default class LobbyScene extends Phaser.Scene {
     }
 
     this.roomText.setText(`ROOM ${network.room}   ·   PING ${network.ping}ms`);
+    this.rulesetText
+      .setText(
+        snapshot.ruleset === 'FAIR'
+          ? '公平竞技 · 双方属性标准化（不计入永久成长）'
+          : '成长竞技 · 使用各自的永久属性',
+      )
+      .setColor(snapshot.ruleset === 'FAIR' ? '#7dffb0' : '#ffd166');
 
     this.slots.forEach((view, slot) => {
       const player = snapshot.players.find((p) => p.slot === slot);
@@ -184,8 +226,7 @@ export default class LobbyScene extends Phaser.Scene {
         view.fighter.setText('等待玩家加入');
         view.ready.setText('—');
         view.ready.setColor('#5b6ea8');
-        view.body.setVisible(false);
-        view.blade.setVisible(false);
+        view.rig?.root.setVisible(false);
         view.frame.setStrokeStyle(2, slot === 0 ? 0x22e6ff : 0xff4bd8, 0.25);
         return;
       }
@@ -196,14 +237,12 @@ export default class LobbyScene extends Phaser.Scene {
       view.ready.setColor(player.ready ? '#7dffb0' : '#5b6ea8');
       view.frame.setStrokeStyle(2, player.ready ? 0x7dffb0 : slot === 0 ? 0x22e6ff : 0xff4bd8, 0.8);
 
-      view.body.setVisible(true).setTexture(BODY_TEXTURE[player.fighter]);
-      const origin = BODY_ORIGIN[player.fighter];
-      view.body.setOrigin(origin.x, origin.y);
-      view.blade
-        .setVisible(true)
-        .setTexture(BLADE_TEXTURE[player.fighter])
-        .setPosition(view.body.x + 18, view.body.y - 150)
-        .setScale(1);
+      if (!view.rig) {
+        view.rig = new FighterRig(this, player.fighter, view.root.x - 118, view.root.y + 100, 5);
+      }
+      view.rig.setFighter(player.fighter);
+      view.shownFighter = player.fighter;
+      view.rig.root.setVisible(true);
     });
 
     const me = this.myState();

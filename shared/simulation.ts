@@ -3,7 +3,7 @@
  * 两端必须调用同一份实现，避免手感与判定漂移。
  */
 
-import { ARENA, COMBAT, FIGHTER_STATS, type AttackConfig, type FighterKind } from './balance';
+import { ARENA, COMBAT, type AttackConfig, type FighterStats } from './balance';
 import type { AttackPhase, CombatState, PlayerInput } from './protocol';
 
 export interface SimState {
@@ -41,6 +41,10 @@ export interface HitEvent {
   defenderSlot: number;
   damage: number;
   blocked: boolean;
+  heavy: boolean;
+  /** 命中特效位置（世界坐标） */
+  x: number;
+  y: number;
 }
 
 interface Rect {
@@ -59,6 +63,8 @@ interface PendingHit {
   heavy: boolean;
   /** 攻击者相对 defender 的方向（1 = 在右侧） */
   attackerDir: 1 | -1;
+  impactX: number;
+  impactY: number;
 }
 
 function approach(current: number, target: number, maxDelta: number): number {
@@ -67,8 +73,7 @@ function approach(current: number, target: number, maxDelta: number): number {
   return current + Math.sign(diff) * maxDelta;
 }
 
-export function createSim(x: number, y: number, fighter: FighterKind = 'VOLT'): SimState {
-  const stats = FIGHTER_STATS[fighter];
+export function createSim(x: number, y: number, stats: FighterStats): SimState {
   return {
     x,
     y,
@@ -93,8 +98,8 @@ export function createSim(x: number, y: number, fighter: FighterKind = 'VOLT'): 
   };
 }
 
-export function spawnSim(slot: 0 | 1, facing: 1 | -1, fighter: FighterKind): SimState {
-  const sim = createSim(ARENA.spawn[slot], ARENA.groundY, fighter);
+export function spawnSim(slot: 0 | 1, facing: 1 | -1, stats: FighterStats): SimState {
+  const sim = createSim(ARENA.spawn[slot], ARENA.groundY, stats);
   sim.facing = facing;
   return sim;
 }
@@ -103,8 +108,8 @@ export function spawnSim(slot: 0 | 1, facing: 1 | -1, fighter: FighterKind): Sim
  * 单角色预测：客户端本地使用，不结算命中。
  * @param dt 秒
  */
-export function stepSim(sim: SimState, input: PlayerInput, fighter: FighterKind, dt: number): void {
-  stepPlayer(sim, input, fighter, dt);
+export function stepSim(sim: SimState, input: PlayerInput, stats: FighterStats, dt: number): void {
+  stepPlayer(sim, input, stats, dt);
 }
 
 /**
@@ -113,17 +118,30 @@ export function stepSim(sim: SimState, input: PlayerInput, fighter: FighterKind,
 export function stepMatch(
   sims: [SimState, SimState],
   inputs: [PlayerInput, PlayerInput],
-  fighters: [FighterKind, FighterKind],
+  stats: [FighterStats, FighterStats],
   dt: number,
 ): HitEvent[] {
-  stepPlayer(sims[0], inputs[0], fighters[0], dt);
-  stepPlayer(sims[1], inputs[1], fighters[1], dt);
+  stepPlayer(sims[0], inputs[0], stats[0], dt);
+  stepPlayer(sims[1], inputs[1], stats[1], dt);
+
+  // 角色身体软碰撞：避免两人完全重叠在一起（保留贴身缠斗空间）
+  if (sims[0].state !== 'DEAD' && sims[1].state !== 'DEAD') {
+    const minGap = (stats[0].bodyWidth + stats[1].bodyWidth) * 0.42;
+    const dx = sims[1].x - sims[0].x;
+    const overlap = minGap - Math.abs(dx);
+    if (overlap > 0 && Math.abs(sims[0].y - sims[1].y) < 90) {
+      const push = overlap * 0.5;
+      const dir = dx >= 0 ? 1 : -1;
+      sims[0].x = clampX(sims[0].x - dir * push, sims[0]);
+      sims[1].x = clampX(sims[1].x + dir * push, sims[1]);
+    }
+  }
 
   // 先收集双方命中再统一结算，保证同帧对拼公平
   const pending: PendingHit[] = [];
-  const hit01 = collectHit(sims[0], fighters[0], sims[1], fighters[1], 0, 1);
+  const hit01 = collectHit(sims[0], stats[0], sims[1], stats[1], 0, 1);
   if (hit01) pending.push(hit01);
-  const hit10 = collectHit(sims[1], fighters[1], sims[0], fighters[0], 1, 0);
+  const hit10 = collectHit(sims[1], stats[1], sims[0], stats[0], 1, 0);
   if (hit10) pending.push(hit10);
 
   const events: HitEvent[] = [];
@@ -131,9 +149,7 @@ export function stepMatch(
   return events;
 }
 
-function stepPlayer(sim: SimState, input: PlayerInput, fighter: FighterKind, dt: number): void {
-  const stats = FIGHTER_STATS[fighter];
-
+function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: number): void {
   sim.stateTime += dt;
   sim.dodgeCooldown = Math.max(0, sim.dodgeCooldown - dt);
   sim.invuln = Math.max(0, sim.invuln - dt);
@@ -292,7 +308,7 @@ function startHeavy(sim: SimState, input: PlayerInput): void {
   sim.vx *= 0.2;
 }
 
-function startDodge(sim: SimState, input: PlayerInput, stats: (typeof FIGHTER_STATS)[FighterKind]): void {
+function startDodge(sim: SimState, input: PlayerInput, stats: FighterStats): void {
   const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
   if (dir !== 0) sim.facing = dir as 1 | -1;
   sim.state = 'DODGE';
@@ -308,7 +324,7 @@ function startDodge(sim: SimState, input: PlayerInput, stats: (typeof FIGHTER_ST
   sim.blockTime = 0;
 }
 
-function updateAttack(sim: SimState, input: PlayerInput, stats: (typeof FIGHTER_STATS)[FighterKind]): void {
+function updateAttack(sim: SimState, input: PlayerInput, stats: FighterStats): void {
   const cfg = sim.attackKind === 'LIGHT' ? stats.light : stats.heavy;
 
   // 轻攻击在收招阶段可以衔接下一段
@@ -345,15 +361,14 @@ function setNeutral(sim: SimState): void {
   sim.blockTime = 0;
 }
 
-function attackConfig(sim: SimState, fighter: FighterKind): AttackConfig | null {
+function attackConfig(sim: SimState, stats: FighterStats): AttackConfig | null {
   if (!sim.attackKind) return null;
-  const stats = FIGHTER_STATS[fighter];
   return sim.attackKind === 'LIGHT' ? stats.light : stats.heavy;
 }
 
-function hitboxOf(sim: SimState, fighter: FighterKind): Rect | null {
+function hitboxOf(sim: SimState, stats: FighterStats): Rect | null {
   if (sim.attackPhase !== 'ACTIVE') return null;
-  const cfg = attackConfig(sim, fighter);
+  const cfg = attackConfig(sim, stats);
   if (!cfg) return null;
   return {
     x: sim.facing === 1 ? sim.x + 6 : sim.x - 6 - cfg.range,
@@ -363,8 +378,7 @@ function hitboxOf(sim: SimState, fighter: FighterKind): Rect | null {
   };
 }
 
-function hurtboxOf(sim: SimState, fighter: FighterKind): Rect {
-  const stats = FIGHTER_STATS[fighter];
+function hurtboxOf(sim: SimState, stats: FighterStats): Rect {
   return {
     x: sim.x - stats.bodyWidth / 2,
     y: sim.y - stats.bodyHeight,
@@ -379,9 +393,9 @@ function overlaps(a: Rect, b: Rect): boolean {
 
 function collectHit(
   attacker: SimState,
-  attackerFighter: FighterKind,
+  attackerStats: FighterStats,
   defender: SimState,
-  defenderFighter: FighterKind,
+  defenderStats: FighterStats,
   attackerSlot: number,
   defenderSlot: number,
 ): PendingHit | null {
@@ -389,15 +403,14 @@ function collectHit(
   if (attacker.attackPhase !== 'ACTIVE' || attacker.attackHasHit) return null;
   if (defender.state === 'DEAD' || defender.invuln > 0) return null;
 
-  const hitbox = hitboxOf(attacker, attackerFighter);
+  const hitbox = hitboxOf(attacker, attackerStats);
   if (!hitbox) return null;
-  const hurtbox = hurtboxOf(defender, defenderFighter);
+  const hurtbox = hurtboxOf(defender, defenderStats);
   if (!overlaps(hitbox, hurtbox)) return null;
 
-  const cfg = attackConfig(attacker, attackerFighter);
+  const cfg = attackConfig(attacker, attackerStats);
   if (!cfg) return null;
 
-  const defStats = FIGHTER_STATS[defenderFighter];
   const attackerDir: 1 | -1 = attacker.x >= defender.x ? 1 : -1;
   const blocked = defender.state === 'BLOCK' && defender.facing === attackerDir;
 
@@ -407,8 +420,10 @@ function collectHit(
     damage *= COMBAT.comboStage3DamageMul;
     knockback *= COMBAT.comboStage3KnockbackMul;
   }
+  // 常驻伤害减免（防御强化）先于格挡减免结算
+  damage *= 1 - defenderStats.damageReduction;
   if (blocked) {
-    damage *= 1 - defStats.blockReduction;
+    damage *= 1 - defenderStats.blockReduction;
     knockback *= COMBAT.blockKnockbackMul;
   }
 
@@ -420,6 +435,8 @@ function collectHit(
     blocked,
     heavy: attacker.attackKind === 'HEAVY',
     attackerDir,
+    impactX: defender.x,
+    impactY: hurtbox.y + hurtbox.h * 0.45,
   };
 }
 
@@ -453,5 +470,13 @@ function applyHit(sims: [SimState, SimState], hit: PendingHit, events: HitEvent[
     defender.vx = 0;
   }
 
-  events.push({ attackerSlot: hit.attackerSlot, defenderSlot: hit.defenderSlot, damage: hit.damage, blocked: hit.blocked });
+  events.push({
+    attackerSlot: hit.attackerSlot,
+    defenderSlot: hit.defenderSlot,
+    damage: hit.damage,
+    blocked: hit.blocked,
+    heavy: hit.heavy,
+    x: hit.impactX,
+    y: hit.impactY,
+  });
 }

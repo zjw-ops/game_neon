@@ -8,6 +8,10 @@
  *   「无跳区通关」奖励），避免玩家用跳区换取更高总分。
  */
 
+import type { CrystalKind } from '@shared/progression';
+
+export type { CrystalKind };
+
 export interface CrystalHuntZone {
   id: string;
   code: 'A' | 'B' | 'C' | 'D' | 'E';
@@ -20,6 +24,26 @@ export interface CrystalHuntZone {
   allowSkip: boolean;
   /** 跳区扣除的分数 */
   skipPenalty: number;
+}
+
+export interface ExplorationTuning {
+  worldWidth: number;
+  worldHeight: number;
+  groundY: number;
+  gravity: number;
+  moveSpeed: number;
+  jumpVelocity: number;
+  playerWidth: number;
+  playerHeight: number;
+  interactRange: number;
+  collectRange: number;
+}
+
+export interface ExplorationZoneLayout {
+  startX: number;
+  endX: number;
+  accent: number;
+  objective: string;
 }
 
 export const ZONES: CrystalHuntZone[] = [
@@ -47,6 +71,83 @@ export const EXPLORE_SCORE = {
   /** 全程未跳区通关奖励 */
   noSkipBonus: 500,
 } as const;
+
+/** 探索阶段运动与碰撞参数。逻辑分辨率仍为 1280x720，世界横向滚动。 */
+export const EXPLORATION_TUNING: ExplorationTuning = {
+  worldWidth: 6400,
+  worldHeight: 840,
+  groundY: 620,
+  gravity: 2200,
+  moveSpeed: 260,
+  jumpVelocity: -760,
+  playerWidth: 38,
+  playerHeight: 92,
+  interactRange: 112,
+  collectRange: 46,
+};
+
+/** 每个区域在世界中的范围、主色与目标提示。 */
+export const EXPLORATION_LAYOUT: Record<string, ExplorationZoneLayout> = {
+  entry: {
+    startX: 0,
+    endX: 1280,
+    accent: 0x22e6ff,
+    objective: '收集 3 枚能源晶块，熟悉移动与跳跃',
+  },
+  'energy-lab': {
+    startX: 1280,
+    endX: 2560,
+    accent: 0x36a7ff,
+    objective: '按 III → I → II 启动能源电路',
+  },
+  'phase-chamber': {
+    startX: 2560,
+    endX: 3840,
+    accent: 0xb14dff,
+    objective: '切换相位，越过断桥并取得相位核心',
+  },
+  'mech-vault': {
+    startX: 3840,
+    endX: 5120,
+    accent: 0xffb84d,
+    objective: '按 II → I → III 拉动机械杠杆',
+  },
+  'core-room': {
+    startX: 5120,
+    endX: 6400,
+    accent: 0xff4bd8,
+    objective: '按 II → III → I 校准核心，再启动能源核心',
+  },
+};
+
+export const CRYSTAL_SCORE: Record<CrystalKind, number> = {
+  BLUE: EXPLORE_SCORE.normalCrystal,
+  PURPLE: EXPLORE_SCORE.normalCrystal,
+  GOLD: EXPLORE_SCORE.normalCrystal,
+};
+
+/** 第一章全部晶块目录：场景布置、续关校验与计分共用同一份索引。 */
+export const EXPLORATION_CRYSTAL_CATALOG: ReadonlyArray<{
+  id: string;
+  kind: CrystalKind;
+  hidden: boolean;
+}> = [
+  { id: 'entry-1', kind: 'BLUE', hidden: false },
+  { id: 'entry-2', kind: 'BLUE', hidden: false },
+  { id: 'entry-3', kind: 'BLUE', hidden: false },
+  { id: 'energy-1', kind: 'BLUE', hidden: false },
+  { id: 'energy-hidden', kind: 'GOLD', hidden: true },
+  { id: 'phase-1', kind: 'PURPLE', hidden: false },
+  { id: 'phase-core', kind: 'PURPLE', hidden: false },
+  { id: 'mech-1', kind: 'GOLD', hidden: false },
+  { id: 'mech-2', kind: 'BLUE', hidden: false },
+  { id: 'core-1', kind: 'BLUE', hidden: false },
+  { id: 'core-2', kind: 'GOLD', hidden: false },
+];
+
+export const EXPLORATION_CRYSTAL_BY_ID: ReadonlyMap<string, { kind: CrystalKind; hidden: boolean }> = new Map(
+  EXPLORATION_CRYSTAL_CATALOG.map((crystal) => [crystal.id, { kind: crystal.kind, hidden: crystal.hidden }]),
+);
 
 export function getZone(code: string): CrystalHuntZone | undefined {
   return ZONES.find((z) => z.code === code);

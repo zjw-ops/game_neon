@@ -12,8 +12,9 @@ export const gameConfig: Phaser.Types.Core.GameConfig = {
   backgroundColor: '#05060f',
   width: ARENA.width,
   height: ARENA.height,
-  pixelArt: true,
-  roundPixels: true,
+  // 角色与特效均为矢量绘制，关闭像素化与整数取整以保证线条平滑
+  pixelArt: false,
+  roundPixels: false,
   scale: {
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.CENTER_BOTH,

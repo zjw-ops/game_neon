@@ -38,6 +38,10 @@ export interface FighterStats {
   dodgeSpeed: number;
   dodgeDuration: number;
   dodgeCooldown: number;
+  /** 攻击速度倍率（1.0 为基准，永久成长后 >1） */
+  attackSpeed: number;
+  /** 常驻伤害减免比例 (0~1)，与格挡减免叠乘 */
+  damageReduction: number;
   /** 格挡伤害减免比例 (0~1) */
   blockReduction: number;
   /** 轻攻击连段输入窗口（秒） */
@@ -56,6 +60,8 @@ export const FIGHTER_STATS: Record<FighterKind, FighterStats> = {
     dodgeSpeed: 620,
     dodgeDuration: 0.22,
     dodgeCooldown: 1.8,
+    attackSpeed: 1,
+    damageReduction: 0,
     blockReduction: 0.75,
     comboWindow: 0.3,
     light: { windup: 0.06, active: 0.09, recovery: 0.15, damage: 10, range: 80, height: 60, yOffset: -100, knockback: 150 },
@@ -70,6 +76,8 @@ export const FIGHTER_STATS: Record<FighterKind, FighterStats> = {
     dodgeSpeed: 540,
     dodgeDuration: 0.24,
     dodgeCooldown: 2.2,
+    attackSpeed: 1,
+    damageReduction: 0,
     blockReduction: 0.75,
     comboWindow: 0.34,
     light: { windup: 0.1, active: 0.12, recovery: 0.27, damage: 16, range: 104, height: 72, yOffset: -116, knockback: 200 },
@@ -91,6 +99,8 @@ export const COMBAT = {
   /** 连续格挡最长时间，超过后强制冷却 */
   blockMaxHold: 0.8,
   blockCooldown: 0.45,
+  /** 连击统计窗口（毫秒）：客户端实时 HUD 与服务器结算共用 */
+  comboWindowMs: 1500,
   /** 格挡时击退衰减 */
   blockKnockbackMul: 0.25,
   /** 轻攻击第三段终结技倍率 */

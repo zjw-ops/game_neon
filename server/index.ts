@@ -67,12 +67,24 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse): void 
     return;
   }
 
-  const rawPath = decodeURIComponent(url.pathname);
-  const rel = rawPath === '/' ? 'index.html' : rawPath.replace(/^\/+/, '');
-  const filePath = path.join(DIST, rel);
+  let rawPath: string;
+  try {
+    rawPath = decodeURIComponent(url.pathname);
+  } catch {
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' }).end('Bad Request');
+    return;
+  }
+  if (rawPath.includes('\0')) {
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' }).end('Bad Request');
+    return;
+  }
 
-  // 防止目录穿越
-  if (!filePath.startsWith(DIST)) {
+  const rel = rawPath === '/' ? 'index.html' : rawPath.replace(/^\/+/, '');
+  const filePath = path.resolve(DIST, rel);
+  const relative = path.relative(DIST, filePath);
+
+  // 防止目录穿越（包括 dist 前缀相同但实际位于相邻目录的路径）
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
     res.writeHead(403).end('Forbidden');
     return;
   }
@@ -94,7 +106,7 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse): void 
 }
 
 const server = http.createServer(serveStatic);
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ server, maxPayload: 16 * 1024 });
 
 /** roomCode -> Room */
 const rooms = new Map<string, Room>();
@@ -113,8 +125,9 @@ function send(ws: WebSocket, msg: ServerMessage): void {
   if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
 }
 
-function getOrCreateRoom(code: string): Room {
-  const normalized = (code || DEFAULT_ROOM).toUpperCase().slice(0, 12);
+function getOrCreateRoom(code: unknown): Room {
+  const input = typeof code === 'string' ? code : '';
+  const normalized = (input || DEFAULT_ROOM).toUpperCase().slice(0, 12);
   let room = rooms.get(normalized);
   if (!room) {
     room = new Room(normalized);
@@ -128,7 +141,12 @@ wss.on('connection', (ws: WebSocket) => {
   ws.on('message', (raw) => {
     let msg: ClientMessage;
     try {
-      msg = JSON.parse(raw.toString()) as ClientMessage;
+      const parsed: unknown = JSON.parse(raw.toString());
+      if (!parsed || typeof parsed !== 'object' || typeof (parsed as { t?: unknown }).t !== 'string') {
+        send(ws, { t: 'error', code: 'BAD_MESSAGE', message: '消息格式无效' });
+        return;
+      }
+      msg = parsed as ClientMessage;
     } catch {
       send(ws, { t: 'error', code: 'BAD_JSON', message: '无法解析消息' });
       return;
@@ -147,7 +165,7 @@ wss.on('connection', (ws: WebSocket) => {
         return;
       }
       const room = getOrCreateRoom(msg.room);
-      const player = room.addPlayer(ws, msg.name);
+      const player = room.addPlayer(ws, msg.name, msg.levels, msg.mode);
       if (!player) {
         send(ws, { t: 'error', code: 'ROOM_FULL', message: '房间已满（最多 2 人），请更换房间号' });
         return;

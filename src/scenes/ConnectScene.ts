@@ -1,6 +1,9 @@
 import Phaser from 'phaser';
 import { DEFAULT_ROOM } from '@shared/balance';
+import type { MatchMode } from '@shared/protocol';
 import { COLORS } from '@/utils/textures';
+import { loadProfile, saveProfile } from '@/systems/ExplorationStore';
+import { resetFullMatchSession } from '@/systems/FullMatchStore';
 import { network } from '@/systems/NetworkManager';
 
 /**
@@ -12,15 +15,21 @@ export default class ConnectScene extends Phaser.Scene {
   private errorText!: Phaser.GameObjects.Text;
   private form?: HTMLFormElement;
   private submitting = false;
+  private mode: MatchMode = 'CLASH';
 
   constructor() {
     super('ConnectScene');
+  }
+
+  init(data: { mode?: MatchMode }): void {
+    this.mode = data.mode === 'FULL' ? 'FULL' : 'CLASH';
   }
 
   create(): void {
     const { width, height } = this.scale;
     this.cameras.main.setBackgroundColor(COLORS.bgDeep);
     this.submitting = false;
+    const isFull = this.mode === 'FULL';
 
     this.add
       .rectangle(width / 2, height, width, 120, COLORS.ground)
@@ -28,7 +37,7 @@ export default class ConnectScene extends Phaser.Scene {
       .setAlpha(0.85);
 
     this.add
-      .text(width / 2, 96, 'NEON CLASH · LAN', {
+      .text(width / 2, 96, isFull ? 'FULL MATCH · LAN' : 'NEON CLASH · LAN', {
         fontFamily: 'Courier New, monospace',
         fontSize: '44px',
         fontStyle: 'bold',
@@ -38,11 +47,18 @@ export default class ConnectScene extends Phaser.Scene {
       .setShadow(0, 0, '#22e6ff', 18, true, true);
 
     this.add
-      .text(width / 2, 148, '两台设备需连接同一个局域网，并填写主机运行 LAN 服务器时显示的地址', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '16px',
-        color: '#8ff6ff',
-      })
+      .text(
+        width / 2,
+        148,
+        isFull
+          ? '完整比赛：各自完成探索 → 赛前成长准备 → 1V1 对战 → 综合结算（永久成长与比赛奖励分开存储）'
+          : '两台设备需连接同一个局域网，并填写主机运行 LAN 服务器时显示的地址',
+        {
+          fontFamily: 'Courier New, monospace',
+          fontSize: '16px',
+          color: '#8ff6ff',
+        },
+      )
       .setOrigin(0.5)
       .setAlpha(0.8);
 
@@ -85,29 +101,27 @@ export default class ConnectScene extends Phaser.Scene {
       network.off('error', this.handleError, this);
     });
 
-    this.input.keyboard?.on('keydown-ESC', () => {
-      network.disconnect();
-      this.scene.start('MainMenuScene');
-    });
+    this.input.keyboard?.on('keydown-ESC', this.leaveToMenu);
   }
 
   private buildForm(): HTMLFormElement {
     const form = document.createElement('form');
     form.style.cssText = 'display:flex;flex-direction:column;gap:14px;width:460px;font-family:"Courier New",monospace;';
 
-    const defaultName = localStorage.getItem('neon.name') ?? `PLAYER-${Math.floor(Math.random() * 90 + 10)}`;
-    const defaultRoom = localStorage.getItem('neon.room') ?? DEFAULT_ROOM;
+    const defaultName = readStorage('neon.name') ?? `PLAYER-${Math.floor(Math.random() * 90 + 10)}`;
+    const defaultRoom = readStorage('neon.room') ?? DEFAULT_ROOM;
+    const defaultServer = readStorage('neon.server') ?? networkDefaultUrl();
 
     const field = (label: string, name: string, value: string, placeholder: string): string => `
       <label style="display:flex;flex-direction:column;gap:6px;color:#8ff6ff;font-size:14px;letter-spacing:1px">
         ${label}
-        <input name="${name}" value="${value}" placeholder="${placeholder}" spellcheck="false"
+        <input name="${name}" value="${escapeAttribute(value)}" placeholder="${escapeAttribute(placeholder)}" spellcheck="false"
           style="background:#0b1230;border:1px solid #22e6ff55;color:#dff6ff;padding:10px 12px;font-size:17px;
                  font-family:inherit;outline:none;letter-spacing:1px" />
       </label>`;
 
     form.innerHTML =
-      field('服务器地址', 'server', localStorage.getItem('neon.server') ?? networkDefaultUrl(), 'ws://192.168.1.10:8080') +
+      field('服务器地址', 'server', defaultServer, 'ws://192.168.1.10:8080') +
       field('房间号', 'room', defaultRoom, DEFAULT_ROOM) +
       field('玩家名称', 'name', defaultName, 'PLAYER-01') +
       `<button type="submit"
@@ -121,7 +135,13 @@ export default class ConnectScene extends Phaser.Scene {
 
     // 防止 Phaser 抢走输入框键盘事件
     form.querySelectorAll('input').forEach((input) => {
-      input.addEventListener('keydown', (event) => event.stopPropagation());
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          this.leaveToMenu();
+        }
+        event.stopPropagation();
+      });
     });
 
     return form;
@@ -134,19 +154,31 @@ export default class ConnectScene extends Phaser.Scene {
     const room = String(data.get('room') ?? '').trim().toUpperCase() || DEFAULT_ROOM;
     const name = String(data.get('name') ?? '').trim() || 'PLAYER';
 
-    localStorage.setItem('neon.server', server);
-    localStorage.setItem('neon.room', room);
-    localStorage.setItem('neon.name', name);
+    writeStorage('neon.server', server);
+    writeStorage('neon.room', room);
+    writeStorage('neon.name', name);
+
+    // 同一个玩家名对应同一份永久成长档案（晶块库存与升级等级）
+    const profile = loadProfile(name);
+    saveProfile(profile);
+    // FULL MATCH 每次进入连接都开始一场新的比赛，比赛奖励不写入永久档案
+    if (this.mode === 'FULL') resetFullMatchSession();
 
     this.submitting = true;
     this.errorText.setText('');
     this.statusText.setColor('#8ff6ff');
     this.statusText.setText(`正在连接 ${server} …`);
-    network.connect(server, room, name);
+    network.connect(server, room, name, profile.upgrades, this.mode);
   }
 
   private handleWelcome = (): void => {
-    this.scene.start('LobbyScene');
+    // 以服务器确认的房间模式为准（第一名玩家决定房间模式）
+    this.scene.start(network.mode === 'FULL' ? 'FullMatchScene' : 'LobbyScene');
+  };
+
+  private leaveToMenu = (): void => {
+    network.disconnect();
+    this.scene.start('MainMenuScene');
   };
 
   private handleStatus = (status: string, detail?: string): void => {
@@ -170,4 +202,28 @@ export default class ConnectScene extends Phaser.Scene {
 function networkDefaultUrl(): string {
   const host = typeof location !== 'undefined' && location.hostname ? location.hostname : 'localhost';
   return `ws://${host}:8080`;
+}
+
+function readStorage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // 隐私模式下仍允许本次连接。
+  }
+}
+
+function escapeAttribute(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
 }

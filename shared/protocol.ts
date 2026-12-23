@@ -4,8 +4,9 @@
  */
 
 import type { FighterKind } from './balance';
+import type { RuleSet, UpgradeLevels } from './progression';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 3;
 
 /**
  * 单个 tick 的输入。
@@ -35,6 +36,46 @@ export const EMPTY_INPUT: PlayerInput = {
 export type Slot = 0 | 1;
 
 export type GamePhase = 'LOBBY' | 'COUNTDOWN' | 'COMBAT' | 'RESULT';
+
+/** 房间模式：CLASH 为直接对战；FULL 为探索 + 准备 + 对战完整比赛（README 2.1C） */
+export type MatchMode = 'CLASH' | 'FULL';
+
+/** 三色晶块数量 */
+export interface CrystalPouch {
+  BLUE: number;
+  PURPLE: number;
+  GOLD: number;
+}
+
+/**
+ * 单场探索结果（FULL MATCH 阶段一）。
+ * 只属于本场比赛，不写入玩家的永久档案。
+ */
+export interface ExplorationReport {
+  score: number;
+  elapsedMs: number;
+  /** 本场收集到的晶块，作为比赛奖励用于赛前临时强化 */
+  crystals: CrystalPouch;
+  collected: number;
+  puzzles: number;
+  hiddenAreaFound: boolean;
+  skipped: number;
+}
+
+/** 单场战斗统计（README 9.3） */
+export interface CombatStats {
+  totalDamage: number;
+  /** 有效命中次数（未被格挡） */
+  hits: number;
+  /** 出手次数（轻/重攻击起手） */
+  swings: number;
+  maxCombo: number;
+  dodges: number;
+  /** 成功格挡次数 */
+  blocks: number;
+  hp: number;
+  maxHp: number;
+}
 
 /** 角色战斗状态机 */
 export type CombatState = 'IDLE' | 'MOVE' | 'JUMP' | 'LIGHT' | 'HEAVY' | 'DODGE' | 'BLOCK' | 'HIT' | 'DEAD';
@@ -75,8 +116,16 @@ export interface PlayerSnapshot {
   blocking: boolean;
   /** 闪避剩余冷却（秒） */
   dodgeCooldown: number;
+  /** 攻击速度倍率（1.0 为基准），用于按真实节奏播放挥剑表现 */
+  attackSpeed: number;
   /** 网络延迟估计（ms），仅本地玩家有效，由客户端填充 */
   ping: number;
+  /** 服务器实际用于结算属性的成长等级（永久 + 本场临时，已收敛） */
+  levels: UpgradeLevels;
+  /** 本场临时强化等级（仅 FULL MATCH） */
+  tempLevels: UpgradeLevels;
+  /** 本场探索结果（仅 FULL MATCH） */
+  explore: ExplorationReport | null;
 }
 
 export interface Snapshot {
@@ -84,6 +133,10 @@ export interface Snapshot {
   /** 服务器单调时间（ms） */
   serverTime: number;
   phase: GamePhase;
+  /** 房间模式（直接对战 / 完整比赛） */
+  mode: MatchMode;
+  /** 当前房间的竞技规则（成长 / 公平） */
+  ruleset: RuleSet;
   /** 剩余倒计时（秒，仅 COUNTDOWN 有效） */
   countdown: number;
   /** 剩余比赛时间（秒，仅 COMBAT 有效） */
@@ -93,23 +146,70 @@ export interface Snapshot {
   players: PlayerSnapshot[];
 }
 
+export interface MatchResultPlayer {
+  slot: Slot;
+  name: string;
+  fighter: FighterKind;
+  hp: number;
+  maxHp: number;
+  stats: CombatStats;
+  explore: ExplorationReport | null;
+}
+
 export interface MatchResult {
   winnerSlot: Slot | null;
   reason: 'KO' | 'TIMEOUT' | 'FORFEIT';
-  players: Array<{ slot: Slot; name: string; fighter: FighterKind; hp: number; maxHp: number }>;
+  /** 战斗阶段实际用时（秒） */
+  matchTime: number;
+  mode: MatchMode;
+  players: MatchResultPlayer[];
+}
+
+/** 一次命中/格挡事件，服务器在结算后广播给双方用于打击反馈 */
+export interface HitInfo {
+  attackerSlot: Slot;
+  defenderSlot: Slot;
+  attackerId: string;
+  defenderId: string;
+  damage: number;
+  blocked: boolean;
+  heavy: boolean;
+  /** 命中特效世界坐标 */
+  x: number;
+  y: number;
 }
 
 export type ClientMessage =
-  | { t: 'join'; room: string; name: string; version: number }
+  | {
+      t: 'join';
+      room: string;
+      name: string;
+      version: number;
+      levels?: UpgradeLevels;
+      mode?: MatchMode;
+    }
   | { t: 'input'; seq: number; input: PlayerInput }
   | { t: 'select'; fighter: FighterKind }
+  | { t: 'ruleset'; mode: RuleSet }
   | { t: 'ready'; ready: boolean }
+  | { t: 'explore'; report: ExplorationReport }
+  | { t: 'temp'; levels: UpgradeLevels }
+  | { t: 'reset' }
   | { t: 'ping'; clientTime: number }
   | { t: 'leave' };
 
 export type ServerMessage =
-  | { t: 'welcome'; playerId: string; slot: Slot; room: string; tickRate: number; snapshotRate: number }
+  | {
+      t: 'welcome';
+      playerId: string;
+      slot: Slot;
+      room: string;
+      mode: MatchMode;
+      tickRate: number;
+      snapshotRate: number;
+    }
   | ({ t: 'snapshot' } & Snapshot)
+  | { t: 'hit'; hit: HitInfo }
   | { t: 'pong'; clientTime: number; serverTime: number }
   | { t: 'notice'; kind: 'joined' | 'left' | 'full'; message: string }
   | { t: 'error'; code: string; message: string };

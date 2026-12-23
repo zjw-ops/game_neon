@@ -16,16 +16,21 @@ export const BLADE_TEXTURE: Record<FighterKind, string> = {
   TITAN: 'blade-titan',
 };
 
+import { ART } from '@/config/art.config';
+
 export const COLORS = {
-  volt: 0x22e6ff,
-  titan: 0xb14dff,
+  volt: ART.voltCyan,
+  titan: ART.titanPurple,
   voltBlade: 0x8ff6ff,
-  titanBlade: 0xff7bf0,
-  bgDeep: 0x05060f,
-  bgMid: 0x0b1230,
-  ground: 0x101a3a,
-  grid: 0x1d2f6b,
-  white: 0xffffff,
+  titanBlade: 0xb58cff,
+  bgDeep: ART.spaceBlack,
+  bgMid: ART.deepNavy,
+  ground: ART.industrialDark,
+  grid: ART.steelBlueGray,
+  crystalBlue: 0x2c7dff,
+  crystalPurple: ART.titanPurple,
+  crystalGold: ART.rewardGold,
+  white: ART.energyWhite,
 } as const;
 
 interface BodyLayout {
@@ -68,6 +73,10 @@ export function createProceduralTextures(scene: Phaser.Scene): void {
   makeGlow(scene);
   makeSpark(scene);
   makeGround(scene);
+  makeExploreFloor(scene);
+  makeCrystal(scene, 'crystal-blue', COLORS.crystalBlue);
+  makeCrystal(scene, 'crystal-purple', COLORS.crystalPurple);
+  makeCrystal(scene, 'crystal-gold', COLORS.crystalGold);
   makeOnePixel(scene);
 }
 
@@ -155,6 +164,48 @@ function makeGround(scene: Phaser.Scene): void {
     g.lineBetween(0, y, w, y);
   }
   g.generateTexture('ground-tile', w, h);
+  g.destroy();
+}
+
+function makeExploreFloor(scene: Phaser.Scene): void {
+  const w = 64;
+  const h = 128;
+  const g = scene.make.graphics({ x: 0, y: 0 }, false);
+  g.fillStyle(COLORS.ground, 1);
+  g.fillRect(0, 0, w, h);
+  g.fillStyle(0x22e6ff, 0.55);
+  g.fillRect(0, 0, w, 3);
+  g.lineStyle(1, COLORS.grid, 0.55);
+  g.lineBetween(0, 24, w, 24);
+  g.lineBetween(0, 72, w, 72);
+  g.lineBetween(20, 0, 20, h);
+  g.lineBetween(48, 0, 48, h);
+  g.generateTexture('explore-floor', w, h);
+  g.destroy();
+}
+
+/** 切面多面体晶块（锐利几何轮廓 + 三档明暗面 + 白色内核，不带廉价圆光斑） */
+function makeCrystal(scene: Phaser.Scene, key: string, color: number): void {
+  const g = scene.make.graphics({ x: 0, y: 0 }, false);
+  const pts = (arr: number[], c = color, a = 1) => {
+    g.fillStyle(c, a);
+    g.fillPoints(arr.filter((_, i) => i % 2 === 0).map((x, i) => new Phaser.Geom.Point(x, arr[i * 2 + 1])), true);
+  };
+  // 外轮廓描边暗边
+  pts([24, 1, 39, 16, 34, 37, 24, 47, 14, 37, 9, 16], 0x080e18, 1);
+  // 左半主面（受光）与右半暗面（统一左上光照）
+  pts([24, 3, 12, 16, 16.5, 36, 24, 44.5], color, 1);
+  pts([24, 3, 36, 16, 31.5, 36, 24, 44.5], color, 0.62);
+  // 中央亮棱柱面
+  pts([24, 3, 29, 16, 26.8, 36, 24, 44.5], 0xffffff, 0.36);
+  pts([24, 3, 12, 16, 19, 18], 0xffffff, 0.45);
+  // 内核高光切面
+  pts([24, 11, 28.5, 18, 24, 27, 19.5, 18], 0xf4f7ff, 0.92);
+  // 顶部高光棱线
+  g.lineStyle(1.2, 0xf4f7ff, 0.9);
+  g.lineBetween(24, 3, 12, 16);
+  g.lineBetween(12, 16, 16.5, 36);
+  g.generateTexture(key, 48, 48);
   g.destroy();
 }
 

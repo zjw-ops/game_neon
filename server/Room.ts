@@ -28,7 +28,6 @@ import {
   type Snapshot,
 } from '../shared/protocol';
 import {
-  combineLevels,
   emptyLevels,
   sanitizeLevels,
   statsForRuleset,
@@ -54,9 +53,7 @@ export interface RoomPlayer {
   name: string;
   slot: Slot;
   fighter: FighterKind;
-  /** 玩家上报的永久成长等级（服务器已做数值验证） */
-  levels: UpgradeLevels;
-  /** 本场临时强化等级（FULL MATCH 赛前准备） */
+  /** 本场探索中拾取晶块选择的强化等级（仅本场有效，不跨局保存） */
   tempLevels: UpgradeLevels;
   /** 本场探索结果（FULL MATCH 阶段一） */
   explore: ExplorationReport | null;
@@ -146,7 +143,7 @@ export class Room {
   private result: MatchResult | null = null;
   /** 房间模式：由第一名玩家加入时确定 */
   private mode: MatchMode = 'CLASH';
-  /** 竞技规则：GROWTH 使用永久属性，FAIR 双方标准化 */
+  /** 竞技规则：GROWTH 使用本场探索中获得的强化，FAIR 忽略强化 */
   private ruleset: RuleSet = 'GROWTH';
   private tick = 0;
   private timer: NodeJS.Timeout | null = null;
@@ -168,7 +165,15 @@ export class Room {
     return used.has(0) ? 1 : 0;
   }
 
-  addPlayer(ws: WebSocket, name: string, levels?: unknown, mode?: MatchMode): RoomPlayer | null {
+  get matchMode(): MatchMode {
+    return this.mode;
+  }
+
+  get currentPhase(): GamePhase {
+    return this.phase;
+  }
+
+  addPlayer(ws: WebSocket, name: string, mode?: MatchMode): RoomPlayer | null {
     const slot = this.freeSlot;
     if (slot === null) return null;
 
@@ -176,20 +181,20 @@ export class Room {
     if (this.players.length === 0) this.mode = mode === 'FULL' ? 'FULL' : 'CLASH';
 
     const fighter: FighterKind = slot === 0 ? 'VOLT' : 'TITAN';
-    const safeLevels = sanitizeLevels(levels);
     const safeName = (typeof name === 'string' ? name : '').trim().slice(0, 16) || `PLAYER ${slot + 1}`;
+    const initialLevels = emptyLevels();
+    const initialStats = statsForRuleset(fighter, initialLevels, this.ruleset);
     const player: RoomPlayer = {
       ws,
       id: `p${nextPlayerId++}`,
       name: safeName,
       slot,
       fighter,
-      levels: safeLevels,
-      tempLevels: emptyLevels(),
+      tempLevels: initialLevels,
       explore: null,
-      stats: statsForRuleset(fighter, safeLevels, this.ruleset),
+      stats: initialStats,
       ready: false,
-      sim: spawnSim(slot, slot === 0 ? 1 : -1, statsForRuleset(fighter, safeLevels, this.ruleset)),
+      sim: spawnSim(slot, slot === 0 ? 1 : -1, initialStats),
       input: { ...EMPTY_INPUT },
       lastInputAt: Date.now(),
       ping: 0,
@@ -325,9 +330,9 @@ export class Room {
     }
   }
 
-  /** 实际用于结算属性的成长等级：永久成长 + 本场临时强化（已收敛到上限） */
+  /** 实际用于结算属性的等级：只取本场探索中获得的强化（已收敛到上限） */
   private effectiveLevels(player: RoomPlayer): UpgradeLevels {
-    return combineLevels(player.levels, player.tempLevels);
+    return sanitizeLevels(player.tempLevels);
   }
 
   /** 角色、竞技规则或临时强化变化后重新结算属性；大厅阶段同步重置模拟状态。 */

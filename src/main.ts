@@ -8,7 +8,6 @@ import FullMatchScene from '@/scenes/FullMatchScene';
 import NeonClashScene from '@/scenes/NeonClashScene';
 import ExploreProfileScene from '@/scenes/ExploreProfileScene';
 import CrystalHuntScene from '@/scenes/CrystalHuntScene';
-import UpgradeScene from '@/scenes/UpgradeScene';
 import ArtSliceScene from '@/scenes/ArtSliceScene';
 
 const game = new Phaser.Game({
@@ -22,7 +21,6 @@ const game = new Phaser.Game({
     NeonClashScene,
     ExploreProfileScene,
     CrystalHuntScene,
-    UpgradeScene,
     ArtSliceScene,
   ],
 });

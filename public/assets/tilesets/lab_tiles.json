@@ -4,6 +4,7 @@
   "tileHeight": 64,
   "columns": 8,
   "rows": 4,
+  "style": "32-bit Hi-Bit pixel art / art.md palette",
   "tiles": {
     "floor_metal_top": 0,
     "floor_grid_top": 1,

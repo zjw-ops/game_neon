@@ -1,0 +1,19 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: #05060f;
+  overflow: hidden;
+  font-family: 'Segoe UI', 'Microsoft YaHei', monospace;
+  color: #dff6ff;
+}
+
+#game-root {
+  width: 100%;
+  height: 100%;
+}
+
+canvas {
+  display: block;
+}

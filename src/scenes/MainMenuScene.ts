@@ -17,10 +17,9 @@ interface MenuItem {
 }
 
 const ITEMS: MenuItem[] = [
-  { label: 'NEON CLASH', tag: 'LAN PVP', hint: '局域网 1V1 剑术对战 · 与另一名玩家实时近战对抗', action: (s) => s.scene.start('ConnectScene', { mode: 'CLASH' }) },
-  { label: 'CRYSTAL HUNT', tag: 'EXPLORE', hint: '单人探索解谜 · 五大区域 · 收集晶块解锁永久成长', action: (s) => s.scene.start('ExploreProfileScene') },
-  { label: 'FULL MATCH', tag: 'FULL MATCH', hint: '完整比赛 · 探索收集 → 赛前成长 → 1V1 决战 → 综合结算', action: (s) => s.scene.start('ConnectScene', { mode: 'FULL' }) },
-  { label: 'UPGRADE', tag: 'GROWTH', hint: '角色成长 · 使用晶块强化攻击、攻速、移速、生命与防御', action: (s) => s.scene.start('UpgradeScene') },
+  { label: 'NEON CLASH', tag: 'LAN PVP', hint: '局域网 1V1 剑术对战 · 自动匹配、创建房间或输入房间码', action: (s) => s.scene.start('ConnectScene', { mode: 'CLASH' }) },
+  { label: 'CRYSTAL HUNT', tag: 'EXPLORE', hint: '单人探索解谜 · 五大区域 · 拾取晶块即时选择本局强化', action: (s) => s.scene.start('ExploreProfileScene') },
+  { label: 'FULL MATCH', tag: 'FULL MATCH', hint: '完整比赛 · 探索即时选强化 → 整备 → 1V1 决战 → 综合结算', action: (s) => s.scene.start('ConnectScene', { mode: 'FULL' }) },
   { label: 'ART SLICE', tag: 'ART LAB', hint: '美术垂直切片 · ENERGY LAB 实验室场景与特效验收', action: (s) => s.scene.start('ArtSliceScene') },
 ];
 
@@ -60,6 +59,21 @@ export default class MainMenuScene extends Phaser.Scene {
   }
 
   create(): void {
+    // 邀请链接：?room=CODE&mode=... 直接进入房间入口，点击主按钮即可加入
+    const params = new URLSearchParams(location.search);
+    const invite = params.get('room');
+    if (invite) {
+      const server = params.get('server');
+      const mode = params.get('mode') === 'FULL' ? 'FULL' : 'CLASH';
+      try {
+        history.replaceState(null, '', `${location.pathname}${server ? `?server=${encodeURIComponent(server)}` : ''}`);
+      } catch {
+        // 某些内嵌浏览器禁止修改地址，不影响加入流程。
+      }
+      this.scene.start('ConnectScene', { mode, invite });
+      return;
+    }
+
     buildModularTextures(this);
     this.labels = [];
     this.tagTexts = [];
@@ -153,7 +167,7 @@ export default class MainMenuScene extends Phaser.Scene {
     descPanel.add([descBg, this.hintText]);
 
     this.add
-      .text(76, 678, '↑ ↓ 选择      ENTER 进入      M 音效开关      LAN SERVER :8080', {
+      .text(76, 678, '↑ ↓ 选择      ENTER 进入      M 音效开关      局域网自动连接', {
         ...textStyle(11.5, '#6E839A'),
         letterSpacing: 1,
       });

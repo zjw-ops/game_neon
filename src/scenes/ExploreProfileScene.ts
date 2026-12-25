@@ -1,304 +1,201 @@
 import Phaser from 'phaser';
-import type { FighterKind } from '@shared/balance';
-import { emptyLevels } from '@shared/progression';
-import { COLORS } from '@/utils/textures';
+import { FIGHTER_LABEL, type FighterKind } from '@shared/balance';
+import { ART } from '@/config/art.config';
+import { audio } from '@/systems/AudioManager';
+import FighterRig from '@/art/FighterRig';
 import {
-  clearRun,
   loadLastProfileName,
   loadProfile,
-  loadRun,
-  normalizeProfileName,
   saveProfile,
   type ExplorationProfile,
 } from '@/systems/ExplorationStore';
-
-type EditMode = 'name' | 'fighter';
+import { drawChamferPanel, textStyle } from '@/ui/UiTheme';
 
 /**
- * CRYSTAL HUNT 玩家档案入口。
- * 不同玩家名使用独立 localStorage 存档，因此同一设备或两台设备均可各自推进。
+ * CRYSTAL HUNT 入口：选择角色后直接开始一局全新探索。
+ * 没有永久养成；每局拾取晶块时在关卡内立即选择本局强化。
  */
 export default class ExploreProfileScene extends Phaser.Scene {
-  private mode: EditMode = 'name';
-  private name = '';
   private fighter: FighterKind = 'VOLT';
+  private profileName = '';
   private profile!: ExplorationProfile;
-  private nameText!: Phaser.GameObjects.Text;
-  private summaryText!: Phaser.GameObjects.Text;
-  private statusText!: Phaser.GameObjects.Text;
-  private fighterCards!: Record<FighterKind, Phaser.GameObjects.Rectangle>;
-  private deleteArmed = false;
+
+  private cards: Record<FighterKind, Phaser.GameObjects.Container> = {} as Record<FighterKind, Phaser.GameObjects.Container>;
+  private cardBg: Record<FighterKind, Phaser.GameObjects.Graphics> = {} as Record<FighterKind, Phaser.GameObjects.Graphics>;
+  private rigs: Record<FighterKind, FighterRig> = {} as Record<FighterKind, FighterRig>;
+  private recordText!: Phaser.GameObjects.Text;
 
   constructor() {
     super('ExploreProfileScene');
   }
 
   create(): void {
-    this.mode = 'name';
-    this.name = loadLastProfileName();
-    this.profile = loadProfile(this.name);
+    this.profileName = loadLastProfileName();
+    this.profile = loadProfile(this.profileName);
     this.fighter = this.profile.fighter;
-    this.deleteArmed = false;
 
     const { width, height } = this.scale;
-    this.cameras.main.setBackgroundColor(COLORS.bgDeep);
-    this.buildBackground();
+    this.cameras.main.setBackgroundColor(ART.spaceBlack);
+    this.buildBackground(width, height);
 
     this.add
-      .text(width / 2, 74, 'CRYSTAL HUNT', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '58px',
-        fontStyle: 'bold',
-        color: '#22e6ff',
-      })
-      .setOrigin(0.5)
-      .setShadow(0, 0, '#22e6ff', 22, true, true);
-
+      .text(width / 2, 70, 'CRYSTAL HUNT', { ...textStyle(54, '#F4F7FF', true), letterSpacing: 5 })
+      .setOrigin(0.5);
     this.add
-      .text(width / 2, 120, 'CHAPTER 01  //  LOST ENERGY', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '18px',
-        color: '#8ff6ff',
-        letterSpacing: 4,
-      })
-      .setOrigin(0.5)
-      .setAlpha(0.8);
+      .text(width / 2, 112, 'CHAPTER 01  //  LOST ENERGY', { ...textStyle(14, '#65C9E8'), letterSpacing: 4 })
+      .setOrigin(0.5);
 
-    this.add
-      .text(210, 192, 'PLAYER PROFILE', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '15px',
-        color: '#ff4bd8',
-      })
-      .setOrigin(0, 0.5);
+    this.recordText = this.add
+      .text(width / 2, 170, '', { ...textStyle(14, '#AEBBCB'), align: 'center', lineSpacing: 6 })
+      .setOrigin(0.5, 0);
 
-    this.nameText = this.add
-      .text(210, 238, '', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '38px',
-        color: '#ffffff',
-        backgroundColor: '#101a3a',
-        padding: { x: 18, y: 11 },
-      })
-      .setOrigin(0, 0.5);
-
-    this.summaryText = this.add
-      .text(210, 322, '', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '17px',
-        color: '#8ff6ff',
-        lineSpacing: 8,
-      })
-      .setOrigin(0, 0);
-
-    this.add
-      .text(210, 454, '选择角色', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '15px',
-        color: '#ff4bd8',
-      })
-      .setOrigin(0, 0.5);
-
-    this.fighterCards = {
-      VOLT: this.createFighterCard(220, 552, 'VOLT', '高速 · 能量刃', 'VOLT', 0x22e6ff),
-      TITAN: this.createFighterCard(640, 552, 'TITAN', '重击 · 重型巨刃', 'TITAN', 0xb14dff),
+    this.cards = {
+      VOLT: this.createCard('VOLT', 372, 444, 0x22e6ff),
+      TITAN: this.createCard('TITAN', 908, 444, 0xb14dff),
     };
 
-    this.statusText = this.add
-      .text(width / 2, height - 64, '', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '16px',
-        color: '#8ff6ff',
-      })
-      .setOrigin(0.5);
-
     this.add
-      .text(width / 2, height - 30, '直接输入名字  ·  TAB 切换编辑  ·  ENTER 开始  ·  DELETE 重开进度  ·  ESC 返回', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '14px',
-        color: '#5b6ea8',
-      })
+      .text(width / 2, height - 62, '← → 选择角色      ENTER 开始全新探索      ESC 返回主菜单', textStyle(14, '#AEBBCB'))
+      .setOrigin(0.5);
+    this.add
+      .text(width / 2, height - 32, '每局强化仅在拾取晶块后的本局生效 · 不会累积到下一局', textStyle(12, '#6E839A'))
       .setOrigin(0.5);
 
-    this.input.keyboard?.on('keydown', this.handleKey);
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      this.input.keyboard?.off('keydown', this.handleKey);
+    const keyboard = this.input.keyboard;
+    keyboard?.on('keydown-LEFT', (e: KeyboardEvent) => {
+      e.preventDefault();
+      this.setFighter('VOLT');
+    });
+    keyboard?.on('keydown-RIGHT', (e: KeyboardEvent) => {
+      e.preventDefault();
+      this.setFighter('TITAN');
+    });
+    keyboard?.on('keydown-A', () => this.setFighter('VOLT'));
+    keyboard?.on('keydown-D', () => this.setFighter('TITAN'));
+    keyboard?.on('keydown-ENTER', (e: KeyboardEvent) => {
+      e.preventDefault();
+      audio.unlock();
+      this.startRun();
+    });
+    keyboard?.on('keydown-ESC', () => {
+      this.scene.start('MainMenuScene');
     });
 
-    this.syncProfile();
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.rigs?.VOLT?.destroy();
+      this.rigs?.TITAN?.destroy();
+    });
+
+    this.render();
   }
 
-  private handleKey = (event: KeyboardEvent): void => {
-    const key = event.key;
-    event.preventDefault();
+  override update(time: number, delta: number): void {
+    for (const fighter of ['VOLT', 'TITAN'] as const) {
+      const card = this.cards[fighter];
+      const rig = this.rigs[fighter];
+      if (!card || !rig) continue;
+      rig.update(time, delta, {
+        fighter,
+        x: card.x,
+        y: 566,
+        vx: 0,
+        vy: 0,
+        facing: fighter === 'TITAN' ? -1 : 1,
+        grounded: true,
+        state: 'IDLE',
+        stateTime: 0,
+        attack: null,
+        attackSpeed: 1,
+        invulnerable: false,
+        scale: 1.25,
+        alpha: fighter === this.fighter ? 1 : 0.55,
+      });
+    }
+  }
 
-    if (key === 'Escape') {
-      this.scene.start('MainMenuScene');
-      return;
-    }
-    if (key === 'Tab') {
-      this.mode = this.mode === 'name' ? 'fighter' : 'name';
-      this.renderSelection();
-      return;
-    }
-    if (key === 'Enter') {
-      this.startRun();
-      return;
-    }
-    if (key === 'Delete' || key === 'Backspace' && this.mode === 'fighter') {
-      this.resetProgress();
-      return;
-    }
-    // 任何其他按键都会取消上一次待确认的重置操作。
-    this.deleteArmed = false;
+  private buildBackground(width: number, height: number): void {
+    const g = this.add.graphics();
+    g.fillGradientStyle(0x0e1723, 0x0b121c, 0x101d2e, 0x0b121c, 1);
+    g.fillRect(0, 0, width, height);
+    g.lineStyle(1, ART.deepNavy, 0.65);
+    for (let x = 0; x < width; x += 64) g.lineBetween(x, 0, x, height);
+    for (let y = 0; y < height; y += 64) g.lineBetween(0, y, width, y);
+    g.fillStyle(0x162230, 1);
+    g.fillRect(0, height - 16, width, 16);
+    g.fillStyle(ART.voltCyan, 0.55);
+    g.fillRect(width / 2 - 90, 138, 180, 2);
+  }
 
-    if (this.mode === 'name') {
-      if (key === 'Backspace') {
-        this.name = this.name.slice(0, -1);
-        this.syncProfile();
-      } else if (key.length === 1 && /[\w \-]/u.test(key) && this.name.length < 14) {
-        this.name += key.toUpperCase();
-        this.syncProfile();
-      }
-      return;
-    }
+  private createCard(fighter: FighterKind, x: number, y: number, accent: number): Phaser.GameObjects.Container {
+    const root = this.add.container(x, y).setDepth(1);
+    const bg = this.add.graphics();
+    root.add(bg);
 
-    if (key === 'ArrowLeft' || key === 'a' || key === 'A') this.setFighter('VOLT');
-    if (key === 'ArrowRight' || key === 'd' || key === 'D') this.setFighter('TITAN');
-    if (key === ' ' || key === 'ArrowUp' || key === 'ArrowDown' || key === 'w' || key === 'W' || key === 's' || key === 'S') {
-      this.setFighter(this.fighter === 'VOLT' ? 'TITAN' : 'VOLT');
-    }
-  };
-
-  private createFighterCard(
-    x: number,
-    y: number,
-    name: string,
-    subtitle: string,
-    fighter: FighterKind,
-    accent: number,
-  ): Phaser.GameObjects.Rectangle {
-    const card = this.add
-      .rectangle(x, y, 390, 132, COLORS.bgMid, 0.9)
-      .setStrokeStyle(2, accent, 0.55)
-      .setOrigin(0, 0.5)
-      .setInteractive({ useHandCursor: true });
-    card.on('pointerdown', () => this.setFighter(fighter));
-
-    this.add
-      .text(x + 28, y - 26, name, {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '28px',
-        fontStyle: 'bold',
-        color: `#${accent.toString(16).padStart(6, '0')}`,
-      })
-      .setOrigin(0, 0.5);
-    this.add
-      .text(x + 28, y + 22, subtitle, {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '15px',
-        color: '#dff6ff',
-      })
-      .setOrigin(0, 0.5);
-    this.add
-      .text(x + 356, y, '◈', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '42px',
-        color: `#${accent.toString(16).padStart(6, '0')}`,
-      })
+    const title = this.add
+      .text(0, -126, FIGHTER_LABEL[fighter], { ...textStyle(20, `#${accent.toString(16).padStart(6, '0')}`, true), letterSpacing: 2 })
       .setOrigin(0.5);
-    return card;
+    const role = this.add
+      .text(0, -96, fighter === 'VOLT' ? '高速 · 能量刃 · 轻击连段' : '重击 · 重型巨刃 · 蓄力压制', textStyle(13, '#AEBBCB'))
+      .setOrigin(0.5);
+    root.add([title, role]);
+
+    const rig = new FighterRig(this, fighter, x, 566, 5);
+    this.rigs[fighter] = rig;
+    this.cardBg[fighter] = bg;
+
+    const hit = this.add.rectangle(0, 0, 420, 300, 0xffffff, 0).setInteractive({ useHandCursor: true });
+    hit.on('pointerover', () => {
+      if (this.fighter !== fighter) this.setFighter(fighter);
+    });
+    hit.on('pointerdown', () => {
+      audio.unlock();
+      this.setFighter(fighter);
+    });
+    root.add(hit);
+
+    return root;
   }
 
-  private syncProfile(): void {
-    const normalized = normalizeProfileName(this.name);
-    // 编辑名字时读取该玩家原本选择的角色，不能用当前预览角色覆盖存档。
-    this.profile = this.mode === 'name' ? loadProfile(normalized) : loadProfile(normalized, this.fighter);
-    if (this.mode === 'name') {
-      this.fighter = this.profile.fighter;
-    }
-    const run = loadRun(normalized);
-    this.nameText.setText(`${normalized}${this.mode === 'name' ? '▌' : ''}`);
-
-    const completed = this.profile.completedZones.length;
+  private render(): void {
+    this.profile = loadProfile(this.profileName, this.fighter);
     const bestTime = this.profile.bestTimeMs === null ? '—' : formatTime(this.profile.bestTimeMs);
-    this.summaryText.setText(
-      [
-        `最佳分数    ${this.profile.bestScore.toString().padStart(5, '0')}`,
-        `最佳时间    ${bestTime}`,
-        `累计晶块    ${this.profile.totalCrystals}`,
-        `完成区域    ${completed} / 5`,
-        run ? `进行中的探索：区域 ${run.zoneIndex + 1} / 5  ·  ${formatTime(run.elapsedMs)}` : '暂无进行中的探索',
-      ].join('\n'),
+    this.recordText.setText(
+      `最佳分数  ${this.profile.bestScore.toString().padStart(5, '0')}      最佳时间  ${bestTime}      累计拾取晶块  ${this.profile.totalCrystals}`,
     );
-    this.statusText.setText(run ? 'ENTER 继续探索    ·    当前进度会自动保存' : 'ENTER 开始新的探索');
-    this.renderSelection();
-  }
 
-  private setFighter(fighter: FighterKind): void {
-    this.fighter = fighter;
-    this.profile = loadProfile(this.name, fighter);
-    this.renderSelection();
-    this.profile = { ...this.profile, fighter };
-  }
-
-  private renderSelection(): void {
-    this.nameText.setColor(this.mode === 'name' ? '#ffffff' : '#8ff6ff');
     for (const fighter of ['VOLT', 'TITAN'] as const) {
       const active = fighter === this.fighter;
       const accent = fighter === 'VOLT' ? 0x22e6ff : 0xb14dff;
-      this.fighterCards[fighter].setStrokeStyle(active ? 4 : 2, accent, active ? 1 : 0.4);
-      this.fighterCards[fighter].setAlpha(active ? 1 : 0.62);
+      const bg = this.cardBg[fighter];
+      bg.clear();
+      drawChamferPanel(bg, -216, -152, 432, 304, {
+        cut: 16,
+        fill: active ? ART.deepNavy : ART.spaceBlack,
+        alpha: active ? 0.96 : 0.72,
+        accent: active ? accent : undefined,
+        borderAlpha: active ? 0.95 : 0.45,
+      });
+      if (active) {
+        bg.fillStyle(accent, 0.65);
+        bg.fillRect(-188, -151, 84, 2);
+      }
     }
   }
 
-  private resetProgress(): void {
-    if (!this.deleteArmed) {
-      this.deleteArmed = true;
-      this.statusText.setText('再次按 DELETE 确认清除该玩家的全部进度（含晶块库存与升级）').setColor('#ff4bd8');
-      this.time.delayedCall(1800, () => {
-        if (!this.scene.isActive()) return;
-        this.deleteArmed = false;
-        this.statusText.setColor('#8ff6ff');
-        this.syncProfile();
-      });
-      return;
-    }
-
-    clearRun(this.name);
-    this.profile = {
-      ...this.profile,
-      bestScore: 0,
-      bestTimeMs: null,
-      totalCrystals: 0,
-      completedZones: [],
-      crystals: { BLUE: 0, PURPLE: 0, GOLD: 0 },
-      upgrades: emptyLevels(),
-    };
-    saveProfile(this.profile);
-    this.deleteArmed = false;
-    this.syncProfile();
+  private setFighter(fighter: FighterKind): void {
+    if (this.fighter === fighter) return;
+    this.fighter = fighter;
+    audio.uiMove();
+    this.render();
   }
 
   private startRun(): void {
-    const name = normalizeProfileName(this.name);
-    this.profile = loadProfile(name, this.fighter);
-    this.profile = { ...this.profile, fighter: this.fighter };
-    saveProfile(this.profile);
+    const name = this.profileName;
+    const profile = loadProfile(name, this.fighter);
+    profile.fighter = this.fighter;
+    saveProfile(profile);
+    // 每次进入 CRYSTAL HUNT 都从全新一局开始，不继承上一局强化
     this.scene.start('CrystalHuntScene', { profileName: name, fighter: this.fighter });
-  }
-
-  private buildBackground(): void {
-    const { width, height } = this.scale;
-    this.add.rectangle(width / 2, height / 2, width, height, 0x05060f);
-    for (let i = 0; i < 9; i += 1) {
-      const x = 70 + i * 154;
-      const h = 110 + ((i * 73) % 220);
-      this.add.rectangle(x, height - 104, 92, h, COLORS.bgMid, 0.24).setOrigin(0.5, 1);
-      this.add.rectangle(x, height - 104 - h, 92, 2, i % 2 ? 0xb14dff : 0x22e6ff, 0.34);
-    }
-    this.add.rectangle(width / 2, height, width, 104, COLORS.ground, 0.9).setOrigin(0.5, 1);
-    this.add.rectangle(width / 2, height - 104, width, 2, 0x22e6ff, 0.55).setOrigin(0.5, 0);
   }
 }
 

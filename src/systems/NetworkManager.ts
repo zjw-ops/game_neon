@@ -8,12 +8,13 @@ import {
   type MatchMode,
   type PlayerInput,
   type PlayerSnapshot,
+  type RoomSummary,
   type ServerMessage,
   type Slot,
   type Snapshot,
 } from '@shared/protocol';
 import { DEFAULT_ROOM, DEFAULT_SERVER_PORT } from '@shared/balance';
-import { emptyLevels, sanitizeLevels, type RuleSet, type UpgradeLevels } from '@shared/progression';
+import { emptyLevels, type RuleSet, type UpgradeLevels } from '@shared/progression';
 
 export type NetworkStatus = 'idle' | 'connecting' | 'online' | 'closed' | 'error';
 
@@ -37,14 +38,12 @@ export class NetworkManager {
   playerId = '';
   slot: Slot = 0;
   room = DEFAULT_ROOM;
-  /** 本局连接使用的玩家名（用于读取对应的永久成长档案） */
+  /** 本局连接使用的玩家名 */
   playerName = 'PLAYER';
-  /** 房间模式：CLASH 为直接对战；FULL 为探索 + 准备 + 对战完整比赛 */
+  /** 房间模式：CLASH 为直接对战；FULL 为探索 + 对战完整比赛 */
   mode: MatchMode = 'CLASH';
   latest: Snapshot | null = null;
   ping = 0;
-  /** 本次连接上报的永久成长等级（服务器会再做一次数值验证） */
-  levels: UpgradeLevels = emptyLevels();
 
   private ws: WebSocket | null = null;
   private seq = 0;
@@ -60,16 +59,43 @@ export class NetworkManager {
     return this;
   }
 
-  /** 根据当前页面地址推断默认 WS 地址（Windows 主机 -> 局域网设备） */
+  /**
+   * 默认与打开页面的服务器同源连接（生产由 LAN 服务器托管页面，开发由 Vite 代理 /ws）。
+   * 也支持通过 ?server=ws://... 手动覆盖。
+   */
   static defaultUrl(): string {
-    const host = typeof location !== 'undefined' && location.hostname ? location.hostname : 'localhost';
-    return `ws://${host}:${DEFAULT_SERVER_PORT}`;
+    if (typeof location === 'undefined' || !location.host) {
+      return `ws://localhost:${DEFAULT_SERVER_PORT}/ws`;
+    }
+    const override = new URLSearchParams(location.search).get('server');
+    if (override) return override;
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${location.host}/ws`;
   }
 
-  connect(url: string, room: string, name: string, levels?: UpgradeLevels, mode: MatchMode = 'CLASH'): void {
+  /** 由 WebSocket 地址推导 HTTP 地址，用于读取 /health 房间列表。 */
+  static healthUrl(wsUrl: string, pageHref?: string): string {
+    try {
+      const base = pageHref ?? (typeof location !== 'undefined' ? location.href : 'http://localhost/');
+      const url = new URL(wsUrl, base);
+      const proto = url.protocol === 'wss:' ? 'https:' : 'http:';
+      return `${proto}//${url.host}/health`;
+    } catch {
+      return '/health';
+    }
+  }
+
+  /** 读取当前服务器的房间摘要（仅用于画布房间列表，不参与对局协议）。 */
+  async listRooms(wsUrl = NetworkManager.defaultUrl()): Promise<RoomSummary[]> {
+    const res = await fetch(NetworkManager.healthUrl(wsUrl), { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as { rooms?: RoomSummary[] };
+    return Array.isArray(data.rooms) ? data.rooms : [];
+  }
+
+  connect(url: string, room: string, name: string, mode: MatchMode = 'CLASH'): void {
     this.disconnect();
     this.setStatus('connecting');
-    this.levels = levels ? sanitizeLevels(levels) : emptyLevels();
     this.playerName = name;
     this.mode = mode === 'FULL' ? 'FULL' : 'CLASH';
 
@@ -89,7 +115,8 @@ export class NetworkManager {
         room: this.room,
         name,
         version: PROTOCOL_VERSION,
-        levels: this.levels,
+        // 没有永久成长：上报空等级，本场强化通过 FULL MATCH 的 temp 消息单独同步
+        levels: emptyLevels(),
         mode: this.mode,
       });
     };

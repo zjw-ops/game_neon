@@ -2,9 +2,9 @@
  * 局域网联机冒烟测试（不需要浏览器）。
  * 用法：先启动 npm run server，再执行 node scripts/smoke-net.mjs
  *
- * 覆盖：加入房间 / 协议版本 / 永久成长属性结算 / 竞技规则切换 / 角色选择 / 准备 /
+ * 覆盖：加入房间 / 房间列表 / 协议版本 / 无永久成长（忽略旧等级） / 角色选择 / 准备 /
  *       倒计时 / 进入战斗 / 输入驱动移动 / 快照下发 / 命中事件 / 掉线还原 /
- *       FULL MATCH 探索上报 / 准备门槛 / 临时强化合并结算 / 战斗统计 / 返回准备阶段。
+ *       FULL MATCH 探索上报 / 准备门槛 / 本场强化结算 / 战斗统计 / 返回准备阶段。
  */
 import { WebSocket } from 'ws';
 
@@ -53,7 +53,6 @@ const meOf = (client) => client.latest?.players.find((p) => p.slot === client.we
 
 async function main() {
   log(`连接 ${URL} 房间 ${ROOM}`);
-  // hp 上报 99 级应被服务器收敛到上限 4 级（+40 最大生命值）
   const a = await connect('ALPHA', { atk: 2, hp: 99 });
   const b = await connect('BRAVO');
 
@@ -63,9 +62,18 @@ async function main() {
   await wait(200);
   check('房间内可见两名玩家', a.latest?.players.length === 2, `got ${a.latest?.players.length}`);
 
-  check('成长属性生效（生命强化 +40）', meOf(a)?.maxHp === 140, `maxHp ${meOf(a)?.maxHp}`);
+  // 不再有永久角色成长：旧客户端上报的 join.levels 会被忽略
+  check('加入时上报的永久等级被忽略', meOf(a)?.maxHp === 100, `maxHp ${meOf(a)?.maxHp}`);
   check('未上报等级使用基础属性', meOf(b)?.maxHp === 100, `maxHp ${meOf(b)?.maxHp}`);
-  check('超上限等级被服务器收敛', meOf(a)?.maxHp === 140, `maxHp ${meOf(a)?.maxHp}`);
+
+  const healthUrl = `${URL.replace(/^ws/, 'http').replace(/\/ws$/, '')}/health`;
+  const health = await fetch(healthUrl).then((res) => res.json());
+  const roomInfo = health.rooms?.find((room) => room.code === ROOM);
+  check(
+    '房间列表接口返回模式与可加入状态',
+    Boolean(roomInfo) && roomInfo.mode === 'CLASH' && roomInfo.joinable === false && roomInfo.players === 2,
+    JSON.stringify(roomInfo),
+  );
 
   a.ws.send(JSON.stringify({ t: 'ruleset', mode: 'FAIR' }));
   await wait(150);
@@ -74,7 +82,7 @@ async function main() {
 
   a.ws.send(JSON.stringify({ t: 'ruleset', mode: 'GROWTH' }));
   await wait(150);
-  check('切回成长竞技恢复永久属性', a.latest?.ruleset === 'GROWTH' && meOf(a)?.maxHp === 140, `${a.latest?.ruleset} ${meOf(a)?.maxHp}`);
+  check('切回强化规则仍不继承旧等级', a.latest?.ruleset === 'GROWTH' && meOf(a)?.maxHp === 100, `${a.latest?.ruleset} ${meOf(a)?.maxHp}`);
 
   // 异常字段类型必须被服务器收敛，不能污染房间状态或使模拟崩溃
   a.ws.send(JSON.stringify({ t: 'input', seq: 0, input: null }));
@@ -173,8 +181,8 @@ async function main() {
   const afterHit = b.latest.players.find((p) => p.slot === b.welcome.slot).hp;
   check('攻击造成伤害', afterHit < beforeHit, `${beforeHit} -> ${afterHit}`);
 
-  // 攻击强化 2 级：TITAN 首段轻攻击伤害 16 + 2 = 18
-  check('攻击强化计入伤害结算', b.hits[0]?.damage === 18, JSON.stringify(b.hits[0]));
+  // 无永久成长：TITAN 首段轻攻击使用基础伤害 16
+  check('基础攻击伤害结算', b.hits[0]?.damage === 16, JSON.stringify(b.hits[0]));
 
   // 打击反馈依赖命中事件广播
   check('服务器广播命中事件', b.hits.length > 0, `got ${b.hits.length}`);
@@ -234,9 +242,9 @@ async function main() {
   c.ws.send(JSON.stringify({ t: 'select', fighter: 'VOLT' }));
   c.ws.send(JSON.stringify({ t: 'temp', levels: { hp: 2, atk: 2 } }));
   await wait(150);
-  // 永久攻击 1 级 + 本场临时 2 级；生命临时 2 级 → 100 + 20 = 120
-  check('临时强化与永久成长合并结算', meOf(c)?.maxHp === 120, `maxHp ${meOf(c)?.maxHp}`);
-  check('临时强化等级已同步', meOf(c)?.tempLevels?.hp === 2, JSON.stringify(meOf(c)?.tempLevels));
+  // 本场强化单独结算：生命 2 级 → 100 + 20 = 120（加入时的旧等级不参与）
+  check('本场强化单独结算', meOf(c)?.maxHp === 120, `maxHp ${meOf(c)?.maxHp}`);
+  check('本场强化等级已同步', meOf(c)?.tempLevels?.hp === 2, JSON.stringify(meOf(c)?.tempLevels));
 
   const d = await connect('DELTA', { hp: 1 }, 'FULL', roomFull);
   await wait(200);
@@ -284,7 +292,7 @@ async function main() {
   c.ws.send(JSON.stringify({ t: 'reset' }));
   await wait(200);
   check(
-    '结算后可返回准备阶段（保留探索、清空临时强化）',
+    '结算后可返回准备阶段（保留探索、清空本场强化）',
     c.latest?.phase === 'LOBBY' &&
       meOf(c)?.explore?.score === 1820 &&
       meOf(c)?.tempLevels?.hp === 0 &&

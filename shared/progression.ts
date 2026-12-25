@@ -1,9 +1,9 @@
 /**
- * 永久成长配置 —— 客户端与服务器共用（README 4）。
+ * 局内强化配置 —— 客户端与服务器共用。
  *
- * 晶块只强化角色自身属性，不提供主动技能。
- * 升级成本、每级效果与等级上限全部配置在这里，禁止写死在界面或战斗代码中。
- * 服务器在接收玩家等级时必须调用 sanitizeLevels 做数值验证。
+ * 没有永久角色成长：每次探索都是全新的一局，拾取晶块时立即从对应的两项
+ * 强化中选择一项，所选等级只在本局探索 / 本场比赛中生效。
+ * 强化上限与每级效果集中配置在这里，服务器会用 sanitizeLevels 做数值验证。
  */
 
 import { FIGHTER_STATS, type AttackConfig, type FighterKind, type FighterStats } from './balance';
@@ -24,11 +24,11 @@ export type UpgradeLevels = Record<UpgradeId, number>;
 
 export interface UpgradeTrack {
   id: UpgradeId;
-  /** 升级项目名称 */
+  /** 强化项目名称 */
   name: string;
-  /** 影响的属性（README 4.2） */
+  /** 影响的属性 */
   stat: string;
-  /** 消耗的晶块类型 */
+  /** 对应可拾取的晶块类型 */
   crystal: CrystalKind;
   /** 每升一级的数值变化（单位见 unit） */
   perLevel: number;
@@ -36,75 +36,35 @@ export interface UpgradeTrack {
   unit: string;
   /** 等级上限：禁止属性无限增长 */
   maxLevel: number;
-  /** 升到第 n 级（数组下标 n-1）需要消耗的晶块数量 */
-  costs: number[];
 }
 
 export const UPGRADE_TRACKS: Record<UpgradeId, UpgradeTrack> = {
-  atk: {
-    id: 'atk',
-    name: '攻击强化',
-    stat: 'ATK',
-    crystal: 'BLUE',
-    perLevel: 1,
-    unit: '',
-    maxLevel: 4,
-    costs: [2, 3, 4, 5],
-  },
-  atkSpd: {
-    id: 'atkSpd',
-    name: '攻速强化',
-    stat: 'ATK SPD',
-    crystal: 'BLUE',
-    perLevel: 4,
-    unit: '%',
-    maxLevel: 4,
-    costs: [2, 3, 4, 5],
-  },
-  moveSpd: {
-    id: 'moveSpd',
-    name: '速度强化',
-    stat: 'MOVE SPD',
-    crystal: 'PURPLE',
-    perLevel: 5,
-    unit: 'px/s',
-    maxLevel: 3,
-    costs: [1, 2, 3],
-  },
-  dodgeCd: {
-    id: 'dodgeCd',
-    name: '闪避强化',
-    stat: 'DODGE CD',
-    crystal: 'PURPLE',
-    perLevel: 0.1,
-    unit: 's',
-    maxLevel: 3,
-    costs: [1, 2, 3],
-  },
-  hp: {
-    id: 'hp',
-    name: '生命强化',
-    stat: 'HP',
-    crystal: 'GOLD',
-    perLevel: 10,
-    unit: '',
-    maxLevel: 4,
-    costs: [1, 2, 3, 4],
-  },
-  def: {
-    id: 'def',
-    name: '防御强化',
-    stat: 'DEF',
-    crystal: 'GOLD',
-    perLevel: 2,
-    unit: '%',
-    maxLevel: 4,
-    costs: [2, 4, 6, 8],
-  },
+  atk: { id: 'atk', name: '攻击强化', stat: 'ATK', crystal: 'BLUE', perLevel: 1, unit: '', maxLevel: 4 },
+  atkSpd: { id: 'atkSpd', name: '攻速强化', stat: 'ATK SPD', crystal: 'BLUE', perLevel: 4, unit: '%', maxLevel: 4 },
+  moveSpd: { id: 'moveSpd', name: '速度强化', stat: 'MOVE SPD', crystal: 'PURPLE', perLevel: 5, unit: 'px/s', maxLevel: 3 },
+  dodgeCd: { id: 'dodgeCd', name: '闪避强化', stat: 'DODGE CD', crystal: 'PURPLE', perLevel: 0.1, unit: 's', maxLevel: 3 },
+  hp: { id: 'hp', name: '生命强化', stat: 'HP', crystal: 'GOLD', perLevel: 10, unit: '', maxLevel: 4 },
+  def: { id: 'def', name: '防御强化', stat: 'DEF', crystal: 'GOLD', perLevel: 2, unit: '%', maxLevel: 4 },
 };
 
 /** 界面展示顺序 */
 export const UPGRADE_ORDER: UpgradeId[] = ['atk', 'atkSpd', 'moveSpd', 'dodgeCd', 'hp', 'def'];
+
+/** 每类晶块拾取后可供玩家二选一的强化 */
+export const CRYSTAL_UPGRADE_OPTIONS: Record<CrystalKind, UpgradeId[]> = {
+  BLUE: ['atk', 'atkSpd'],
+  PURPLE: ['moveSpd', 'dodgeCd'],
+  GOLD: ['hp', 'def'],
+};
+
+export const UPGRADE_DESCRIPTIONS: Record<UpgradeId, string> = {
+  atk: '轻击 / 重击伤害提升',
+  atkSpd: '攻击前摇、判定与后摇缩短',
+  moveSpd: '探索与战斗移动速度提升',
+  dodgeCd: '闪避冷却时间缩短',
+  hp: '最大生命值提升',
+  def: '常驻伤害减免提升',
+};
 
 /** 属性数值验证用的硬性边界 */
 export const STAT_LIMITS = {
@@ -113,7 +73,7 @@ export const STAT_LIMITS = {
   maxAttackSpeed: 1.5,
 } as const;
 
-/** 竞技规则：成长竞技使用永久属性，公平竞技把双方标准化到同一基准（README 4.6） */
+/** 竞技规则：GROWTH 使用本场获得的强化，FAIR 忽略强化、双方使用同一基础属性。 */
 export type RuleSet = 'GROWTH' | 'FAIR';
 
 export function emptyLevels(): UpgradeLevels {
@@ -133,14 +93,27 @@ export function sanitizeLevels(raw: unknown): UpgradeLevels {
   return levels;
 }
 
-/** 升到下一级的成本；已满级返回 null。 */
-export function upgradeCost(id: UpgradeId, level: number): number | null {
-  const track = UPGRADE_TRACKS[id];
-  if (level < 0 || level >= track.maxLevel) return null;
-  return track.costs[level] ?? null;
+/** 返回该类晶块当前仍可提升的强化项。 */
+export function availableUpgrades(kind: CrystalKind, levels: UpgradeLevels): UpgradeId[] {
+  const current = sanitizeLevels(levels);
+  return CRYSTAL_UPGRADE_OPTIONS[kind].filter((id) => current[id] < UPGRADE_TRACKS[id].maxLevel);
 }
 
-/** 把升级等级套用到角色基础数值上，得到实际战斗属性。 */
+/** 选择强化：对应等级 +1，不超过上限。返回新对象，不修改传入值。 */
+export function addUpgradeLevel(levels: UpgradeLevels, id: UpgradeId): UpgradeLevels {
+  const next = sanitizeLevels(levels);
+  next[id] = Math.min(UPGRADE_TRACKS[id].maxLevel, next[id] + 1);
+  return next;
+}
+
+/** 已获得强化的简洁文本，例如“攻击 2 · 生命 1”。 */
+export function formatUpgradeSummary(levels: UpgradeLevels): string {
+  const lv = sanitizeLevels(levels);
+  const parts = UPGRADE_ORDER.filter((id) => lv[id] > 0).map((id) => `${UPGRADE_TRACKS[id].name.replace('强化', '')} ${lv[id]}`);
+  return parts.length > 0 ? parts.join(' · ') : '暂无强化';
+}
+
+/** 把强化等级套用到角色基础数值上，得到本局实际属性。 */
 export function resolveFighterStats(fighter: FighterKind, levels: UpgradeLevels): FighterStats {
   const base = FIGHTER_STATS[fighter];
   const lv = sanitizeLevels(levels);
@@ -176,16 +149,7 @@ export function resolveFighterStats(fighter: FighterKind, levels: UpgradeLevels)
   };
 }
 
-/** 合并永久成长与本场临时强化（FULL MATCH 赛前准备），逐项相加后收敛到等级上限。 */
-export function combineLevels(base: UpgradeLevels, bonus: UpgradeLevels): UpgradeLevels {
-  const a = sanitizeLevels(base);
-  const b = sanitizeLevels(bonus);
-  const merged = emptyLevels();
-  for (const id of UPGRADE_ORDER) merged[id] = a[id] + b[id];
-  return sanitizeLevels(merged);
-}
-
-/** 按竞技规则取战斗属性：公平竞技忽略成长，双方使用同一基准。 */
+/** 按竞技规则取战斗属性：公平竞技忽略强化，双方使用同一基准。 */
 export function statsForRuleset(fighter: FighterKind, levels: UpgradeLevels, ruleset: RuleSet): FighterStats {
   return ruleset === 'FAIR' ? FIGHTER_STATS[fighter] : resolveFighterStats(fighter, levels);
 }

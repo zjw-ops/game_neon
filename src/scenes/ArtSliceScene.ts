@@ -58,9 +58,9 @@ export default class ArtSliceScene extends Phaser.Scene {
     this.lastGroundedAt = -9999;
     this.jumpBufferedAt = -9999;
 
-    // 切片使用平滑矢量美术，不走全局 pixelArt 的最近邻过滤
+    // 环境贴图使用 32-bit Hi-Bit 像素风：最近邻采样保持像素颗粒；角色矢量骨架仍按全局设置平滑绘制
     for (const key of TEXTURE_KEYS) {
-      this.textures.get(key).setFilter(Phaser.Textures.FilterMode.LINEAR);
+      this.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
 
     const cam = this.cameras.main;
@@ -112,9 +112,10 @@ export default class ArtSliceScene extends Phaser.Scene {
 
   override update(time: number, delta: number): void {
     const cam = this.cameras.main;
-    this.farBg.tilePositionX = cam.scrollX * 0.08;
-    this.midBg.tilePositionX = cam.scrollX * 0.3;
-    this.nearBg.tilePositionX = cam.scrollX * 1.2;
+    // 视差偏移取整，避免像素块在亚像素位置来回抖动
+    this.farBg.tilePositionX = Math.round(cam.scrollX * 0.08);
+    this.midBg.tilePositionX = Math.round(cam.scrollX * 0.3);
+    this.nearBg.tilePositionX = Math.round(cam.scrollX * 1.2);
 
     if (Phaser.Input.Keyboard.JustDown(this.keyEsc)) {
       this.scene.start('MainMenuScene');

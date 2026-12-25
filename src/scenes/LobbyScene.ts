@@ -25,6 +25,7 @@ export default class LobbyScene extends Phaser.Scene {
   private rulesetText!: Phaser.GameObjects.Text;
   private hintText!: Phaser.GameObjects.Text;
   private noticeText!: Phaser.GameObjects.Text;
+  private inviteText!: Phaser.GameObjects.Text;
   private leaving = false;
 
   constructor() {
@@ -48,7 +49,7 @@ export default class LobbyScene extends Phaser.Scene {
       .setShadow(0, 0, '#22e6ff', 14, true, true);
 
     this.add
-      .text(width / 2, 104, '← → 切换角色    M 切换竞技规则    ENTER 准备/取消    ESC 离开房间', {
+      .text(width / 2, 104, '← → 切换角色    ENTER 准备/取消    C 复制邀请链接    ESC 离开房间', {
         fontFamily: 'Courier New, monospace',
         fontSize: '16px',
         color: '#8ff6ff',
@@ -70,6 +71,14 @@ export default class LobbyScene extends Phaser.Scene {
       .text(width / 2, height * 0.76, '', {
         fontFamily: 'Courier New, monospace',
         fontSize: '20px',
+        color: '#8ff6ff',
+      })
+      .setOrigin(0.5);
+
+    this.inviteText = this.add
+      .text(width / 2, height - 108, '', {
+        fontFamily: 'Courier New, monospace',
+        fontSize: '15px',
         color: '#8ff6ff',
       })
       .setOrigin(0.5);
@@ -104,7 +113,10 @@ export default class LobbyScene extends Phaser.Scene {
     });
     keyboard?.on('keydown-A', () => this.cycleFighter(-1));
     keyboard?.on('keydown-D', () => this.cycleFighter(1));
-    keyboard?.on('keydown-M', () => this.toggleRuleset());
+    keyboard?.on('keydown-C', (e: KeyboardEvent) => {
+      e.preventDefault();
+      void this.copyInvite();
+    });
     keyboard?.on('keydown-ENTER', (e: KeyboardEvent) => {
       e.preventDefault();
       this.toggleReady();
@@ -190,9 +202,25 @@ export default class LobbyScene extends Phaser.Scene {
     network.sendReady(!me.ready);
   }
 
-  /** 成长竞技使用永久属性；公平竞技把双方标准化到同一基准。 */
-  private toggleRuleset(): void {
-    network.sendRuleset(network.ruleset === 'FAIR' ? 'GROWTH' : 'FAIR');
+  private inviteLink(): string {
+    const base = `${location.origin}${location.pathname}`;
+    return `${base}?room=${encodeURIComponent(network.room)}&mode=${network.mode}`;
+  }
+
+  private async copyInvite(): Promise<void> {
+    const link = this.inviteLink();
+    try {
+      await navigator.clipboard.writeText(link);
+      this.showNotice('邀请链接已复制，发给同一 Wi-Fi 下的朋友即可加入');
+    } catch {
+      this.showNotice(`房间码 ${network.room}：朋友打开本页点「快速加入」或输入房间码`);
+    }
+  }
+
+  private showNotice(message: string): void {
+    this.noticeText.setText(message).setColor('#8ff6ff').setAlpha(1);
+    this.tweens.killTweensOf(this.noticeText);
+    this.tweens.add({ targets: this.noticeText, alpha: 0, delay: 2600, duration: 500 });
   }
 
   private leave(): void {
@@ -210,14 +238,19 @@ export default class LobbyScene extends Phaser.Scene {
       return;
     }
 
-    this.roomText.setText(`ROOM ${network.room}   ·   PING ${network.ping}ms`);
+    this.roomText.setText(`房间码 ${network.room}   ·   PING ${network.ping}ms`);
+    this.inviteText.setText(
+      `邀请好友：同一 Wi-Fi 下打开本页点「快速加入」，或在连接页输入房间码 ${network.room}（按 C 复制邀请链接）`,
+    );
     this.rulesetText
       .setText(
-        snapshot.ruleset === 'FAIR'
-          ? '公平竞技 · 双方属性标准化（不计入永久成长）'
-          : '成长竞技 · 使用各自的永久属性',
+        snapshot.mode === 'FULL'
+          ? snapshot.ruleset === 'FAIR'
+            ? '标准对战 · 双方使用基础属性'
+            : '本场强化生效 · 使用探索拾取晶块时选定的强化'
+          : '标准对战 · 双方使用角色基础属性',
       )
-      .setColor(snapshot.ruleset === 'FAIR' ? '#7dffb0' : '#ffd166');
+      .setColor(snapshot.mode === 'FULL' && snapshot.ruleset !== 'FAIR' ? '#ffd166' : '#7dffb0');
 
     this.slots.forEach((view, slot) => {
       const player = snapshot.players.find((p) => p.slot === slot);
@@ -248,7 +281,7 @@ export default class LobbyScene extends Phaser.Scene {
     const me = this.myState();
     const opponent = snapshot.players.find((p) => p.slot !== network.slot);
     if (!opponent) {
-      this.hintText.setText('等待第二名玩家加入房间…');
+      this.hintText.setText(`等待第二名玩家加入房间…（让朋友打开本页点「快速加入」或输入房间码 ${network.room}）`);
       this.hintText.setColor('#8ff6ff');
     } else if (me?.ready && !opponent.ready) {
       this.hintText.setText('已准备，等待对手…');
@@ -263,16 +296,18 @@ export default class LobbyScene extends Phaser.Scene {
   };
 
   private handleNotice = (kind: string, message: string): void => {
-    this.noticeText.setText(message);
-    this.noticeText.setAlpha(1);
-    this.tweens.killTweensOf(this.noticeText);
-    this.tweens.add({ targets: this.noticeText, alpha: 0, delay: kind === 'left' ? 2600 : 1800, duration: 600 });
+    this.showNotice(message);
+    if (kind === 'left') {
+      this.tweens.killTweensOf(this.noticeText);
+      this.tweens.add({ targets: this.noticeText, alpha: 0, delay: 2600, duration: 600 });
+    }
   };
 
   private handleStatus = (status: string, detail?: string): void => {
     if (status === 'error' || status === 'closed') {
+      if (this.leaving) return;
       this.leaving = true;
-      this.scene.start('ConnectScene');
+      this.scene.start('ConnectScene', { mode: network.mode });
       console.warn('[lobby] connection lost', detail);
     }
   };

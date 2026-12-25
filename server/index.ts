@@ -16,7 +16,12 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
 
 import { DEFAULT_SERVER_PORT, DEFAULT_ROOM } from '../shared/balance';
-import { PROTOCOL_VERSION, type ClientMessage, type ServerMessage } from '../shared/protocol';
+import {
+  PROTOCOL_VERSION,
+  type ClientMessage,
+  type RoomSummary,
+  type ServerMessage,
+} from '../shared/protocol';
 import { Room, type RoomPlayer } from './Room';
 
 const PORT = Number(process.env.PORT ?? DEFAULT_SERVER_PORT);
@@ -50,7 +55,11 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse): void 
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
 
   if (url.pathname === '/health') {
-    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+    res.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'access-control-allow-origin': '*',
+    });
     res.end(JSON.stringify({ ok: true, rooms: describeRooms(), uptime: process.uptime() }));
     return;
   }
@@ -113,10 +122,14 @@ const rooms = new Map<string, Room>();
 /** ws -> 房间与玩家 */
 const sessions = new WeakMap<WebSocket, { room: Room; player: RoomPlayer }>();
 
-function describeRooms(): Array<{ code: string; players: number; slots: Array<{ slot: number; name: string; ready: boolean }> }> {
+function describeRooms(): RoomSummary[] {
   return [...rooms.values()].map((room) => ({
     code: room.code,
     players: room.size,
+    maxPlayers: 2,
+    mode: room.matchMode,
+    phase: room.currentPhase,
+    joinable: room.size < 2,
     slots: room.players.map((p) => ({ slot: p.slot, name: p.name, ready: p.ready })),
   }));
 }
@@ -165,7 +178,7 @@ wss.on('connection', (ws: WebSocket) => {
         return;
       }
       const room = getOrCreateRoom(msg.room);
-      const player = room.addPlayer(ws, msg.name, msg.levels, msg.mode);
+      const player = room.addPlayer(ws, msg.name, msg.mode);
       if (!player) {
         send(ws, { t: 'error', code: 'ROOM_FULL', message: '房间已满（最多 2 人），请更换房间号' });
         return;

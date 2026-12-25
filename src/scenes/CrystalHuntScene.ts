@@ -1,6 +1,16 @@
 import Phaser from 'phaser';
-import type { FighterKind } from '@shared/balance';
+import { FIGHTER_STATS, type FighterKind } from '@shared/balance';
 import type { ExplorationReport } from '@shared/protocol';
+import {
+  CRYSTAL_LABEL,
+  UPGRADE_DESCRIPTIONS,
+  UPGRADE_TRACKS,
+  addUpgradeLevel,
+  availableUpgrades,
+  formatUpgradeSummary,
+  resolveFighterStats,
+  type UpgradeId,
+} from '@shared/progression';
 import {
   CRYSTAL_SCORE,
   EXPLORATION_CRYSTAL_BY_ID,
@@ -14,11 +24,8 @@ import {
 import { audio } from '@/systems/AudioManager';
 import {
   createRun,
-  clearRun,
   loadProfile,
-  loadRun,
   saveProfile,
-  saveRun,
   type ExplorationProfile,
   type ExplorationRun,
 } from '@/systems/ExplorationStore';
@@ -71,6 +78,16 @@ interface GateView {
   rightLeaf: Phaser.GameObjects.Image;
 }
 
+interface UpgradeCardView {
+  rect: Phaser.GameObjects.Rectangle;
+  keyText: Phaser.GameObjects.Text;
+  title: Phaser.GameObjects.Text;
+  stat: Phaser.GameObjects.Text;
+  level: Phaser.GameObjects.Text;
+  pips: Phaser.GameObjects.Text;
+  desc: Phaser.GameObjects.Text;
+}
+
 const HUD_DEPTH = 1000;
 const WORLD_DEPTH = 20;
 const PUZZLE_DEPTH = 30;
@@ -90,7 +107,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
   private run!: ExplorationRun;
   private currentZoneIndex = 0;
   private completed = false;
-  /** FULL MATCH 比赛模式：全新一轮、不读写本地档案与续关进度 */
+  /** FULL MATCH 比赛模式：全新一轮、不读写本地档案 */
   private isMatch = false;
 
   private player!: Phaser.Physics.Arcade.Sprite;
@@ -147,7 +164,18 @@ export default class CrystalHuntScene extends Phaser.Scene {
   private resultDetail!: Phaser.GameObjects.Text;
   private resultHint!: Phaser.GameObjects.Text;
 
-  private saveAccumulator = 0;
+  private upgradeBox!: Phaser.GameObjects.Container;
+  private upgradeDim!: Phaser.GameObjects.Rectangle;
+  private upgradeBg!: Phaser.GameObjects.Graphics;
+  private upgradeIcon!: Phaser.GameObjects.Image;
+  private upgradeTitle!: Phaser.GameObjects.Text;
+  private upgradeSubtitle!: Phaser.GameObjects.Text;
+  private upgradeCards: UpgradeCardView[] = [];
+  private pickerChoices: UpgradeId[] = [];
+  private pickerChoice = 0;
+  private pickerOpen = false;
+  private pickerAccent: number = ART.voltCyan;
+
   private lastStepMs = 0;
 
   constructor() {
@@ -163,7 +191,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
     this.profileName = data.profileName ?? 'PLAYER 01';
     this.profile = loadProfile(this.profileName, data.fighter);
     this.fighter = data.fighter ?? this.profile.fighter;
-    this.run = this.isMatch ? createRun() : loadRun(this.profileName) ?? createRun();
+    this.run = createRun();
     this.run.zoneIndex = Phaser.Math.Clamp(this.run.zoneIndex, 0, ZONES.length - 1);
     this.currentZoneIndex = this.run.zoneIndex;
     this.completed = false;
@@ -177,11 +205,14 @@ export default class CrystalHuntScene extends Phaser.Scene {
     this.coreNodes = [];
     this.interactions = [];
     this.activeInteraction = null;
-    this.saveAccumulator = 0;
     this.lastStepMs = 0;
     this.rigFacing = 1;
     this.coyoteMs = 0;
     this.jumpBufferMs = 0;
+    this.pickerOpen = false;
+    this.pickerChoice = 0;
+    this.pickerChoices = [];
+    this.upgradeCards = [];
   }
 
   create(): void {
@@ -211,7 +242,6 @@ export default class CrystalHuntScene extends Phaser.Scene {
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       if (this.physics.world) this.physics.world.gravity.y = 0;
-      this.saveCheckpoint();
       this.rig?.destroy();
     });
   }
@@ -221,11 +251,11 @@ export default class CrystalHuntScene extends Phaser.Scene {
     this.lastStepMs = time;
     const cam = this.cameras.main;
     if (this.farBg && this.midBg) {
-      this.farBg.tilePositionX = cam.scrollX * 0.12;
-      this.midBg.tilePositionX = cam.scrollX * 0.3;
+      this.farBg.tilePositionX = Math.round(cam.scrollX * 0.12);
+      this.midBg.tilePositionX = Math.round(cam.scrollX * 0.3);
     }
     this.updateRig(time, dtMs);
-    if (this.completed) return;
+    if (this.completed || this.pickerOpen) return;
 
     this.run.elapsedMs += dtMs;
     this.run.zoneElapsedMs += dtMs;
@@ -234,7 +264,9 @@ export default class CrystalHuntScene extends Phaser.Scene {
     const left = this.keys.left.some((key) => key.isDown);
     const right = this.keys.right.some((key) => key.isDown);
     const direction = Number(right) - Number(left);
-    body.setVelocityX(direction * EXPLORATION_TUNING.moveSpeed);
+    // 探索基础速度保持独立；本局“速度强化”按等级额外增加移动速度
+    const speedBonus = resolveFighterStats(this.fighter, this.run.upgrades).moveSpeed - FIGHTER_STATS[this.fighter].moveSpeed;
+    body.setVelocityX(direction * (EXPLORATION_TUNING.moveSpeed + speedBonus));
 
     if (direction !== 0) {
       this.rigFacing = direction > 0 ? 1 : -1;
@@ -259,12 +291,6 @@ export default class CrystalHuntScene extends Phaser.Scene {
     this.collectNearbyCrystals();
     this.updateInteraction();
     this.syncHud();
-
-    this.saveAccumulator += dtMs;
-    if (this.saveAccumulator >= 2000) {
-      this.saveAccumulator = 0;
-      this.saveCheckpoint();
-    }
   }
 
   private buildWorld(): void {
@@ -629,6 +655,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
     this.input.keyboard?.once('keydown', () => audio.unlock());
     keyboard.on('keydown-ESC', this.leaveToProfile);
     keyboard.on('keydown-ENTER', this.handleEnter);
+    keyboard.on('keydown', this.handlePickerKey);
   }
 
   private createHud(): void {
@@ -679,7 +706,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
     // 底部：克制的操作提示条
     const footPanel = createPanel(this, { x: width / 2 - 250, y: height - 36, w: 500, h: 26, cut: 8, alpha: 0.78 }, hudRoot);
     const footText = this.add
-      .text(250, 13, 'A / D 移动    W 跳跃    E 交互    TAB 跳区    ESC 保存退出', textStyle(11.5, '#AEBBCB'))
+      .text(250, 13, 'A / D 移动    W 跳跃    E 交互    TAB 跳区    ESC 返回', textStyle(11.5, '#AEBBCB'))
       .setOrigin(0.5);
     footPanel.add(footText);
 
@@ -735,7 +762,190 @@ export default class CrystalHuntScene extends Phaser.Scene {
       .setAlpha(0);
 
     this.buildResultPanel();
+    this.buildUpgradePicker();
   }
+
+  /** 拾取晶块后立即在关卡内弹出的二选一强化面板（无永久成长）。 */
+  private buildUpgradePicker(): void {
+    const { width, height } = this.scale;
+    const dim = this.add.rectangle(0, 0, width, height, 0x03050b, 0.72).setInteractive();
+    dim.disableInteractive();
+    this.upgradeDim = dim;
+    this.upgradeBg = this.add.graphics();
+    this.upgradeIcon = this.add.image(-338, -164, 'crystal-blue').setScale(0.9);
+    this.upgradeTitle = this.add.text(-296, -184, '', textStyle(26, '#F4F7FF', true)).setOrigin(0, 0.5);
+    this.upgradeSubtitle = this.add
+      .text(-296, -150, '选择一项本局强化 · 仅本局探索 / 本场比赛生效', textStyle(13, '#AEBBCB'))
+      .setOrigin(0, 0.5);
+
+    const children: Phaser.GameObjects.GameObject[] = [dim, this.upgradeBg, this.upgradeIcon, this.upgradeTitle, this.upgradeSubtitle];
+    this.upgradeCards = [];
+    for (let i = 0; i < 2; i += 1) {
+      const x = i === 0 ? -194 : 194;
+      const rect = this.add
+        .rectangle(x, 24, 360, 246, 0x0c1626, 0.97)
+        .setStrokeStyle(1, 0x4e6178, 0.75)
+        .setInteractive({ useHandCursor: true });
+      rect.on('pointerover', () => {
+        if (!this.pickerOpen || this.pickerChoice === i) return;
+        this.pickerChoice = i;
+        audio.uiMove();
+        this.renderUpgradePicker();
+      });
+      rect.on('pointerdown', () => {
+        if (!this.pickerOpen) return;
+        audio.unlock();
+        this.pickerChoice = i;
+        this.chooseUpgrade(i);
+      });
+      rect.disableInteractive();
+
+      const left = x - 148;
+      const keyText = this.add
+        .text(left, -72, `[ ${i + 1} ]`, { ...textStyle(14, '#00D9FF', true), fontFamily: MONO_FONT })
+        .setOrigin(0, 0.5);
+      const title = this.add.text(left, -36, '', textStyle(24, '#F4F7FF', true)).setOrigin(0, 0.5);
+      const stat = this.add
+        .text(left, 2, '', { ...textStyle(15, '#00D9FF', true), fontFamily: MONO_FONT })
+        .setOrigin(0, 0.5);
+      const level = this.add
+        .text(left, 34, '', { ...textStyle(13, '#C6D2DF'), fontFamily: MONO_FONT })
+        .setOrigin(0, 0.5);
+      const pips = this.add
+        .text(left, 62, '', { ...textStyle(15, '#F5C451'), fontFamily: MONO_FONT })
+        .setOrigin(0, 0.5);
+      const desc = this.add
+        .text(left, 102, '', { ...textStyle(13, '#AEBBCB'), wordWrap: { width: 294 } })
+        .setOrigin(0, 0.5);
+
+      this.upgradeCards.push({ rect, keyText, title, stat, level, pips, desc });
+      children.push(rect, keyText, title, stat, level, pips, desc);
+    }
+
+    const footer = this.add
+      .text(0, 188, '按 1 / 2 或点击卡片选择  ·  选择后立即继续探索', textStyle(13.5, '#AEBBCB'))
+      .setOrigin(0.5);
+    children.push(footer);
+    this.upgradeBox = this.add
+      .container(width / 2, height / 2 - 8, children)
+      .setScrollFactor(0)
+      .setDepth(HUD_DEPTH + 30)
+      .setVisible(false);
+  }
+
+  private drawUpgradePickerFrame(accent: number): void {
+    this.upgradeBg.clear();
+    drawChamferPanel(this.upgradeBg, -410, -224, 820, 448, { cut: 18, alpha: 0.97, accent });
+    this.upgradeBg.fillStyle(accent, 0.72);
+    this.upgradeBg.fillRect(-380, -223, 120, 2);
+  }
+
+  private renderUpgradePicker(): void {
+    const accentCss = `#${this.pickerAccent.toString(16).padStart(6, '0')}`;
+    this.upgradeCards.forEach((card, i) => {
+      const id = this.pickerChoices[i];
+      const visible = Boolean(id);
+      card.rect.setVisible(visible);
+      card.keyText.setVisible(visible);
+      card.title.setVisible(visible);
+      card.stat.setVisible(visible);
+      card.level.setVisible(visible);
+      card.pips.setVisible(visible);
+      card.desc.setVisible(visible);
+      if (!id) return;
+
+      const track = UPGRADE_TRACKS[id];
+      const lv = this.run.upgrades[id];
+      const selected = i === this.pickerChoice;
+      card.rect.setFillStyle(selected ? 0x12263c : 0x0c1626, 0.97);
+      card.rect.setStrokeStyle(selected ? 3 : 1, selected ? this.pickerAccent : 0x4e6178, selected ? 1 : 0.75);
+      card.keyText.setText(`[ ${i + 1} ]`).setColor(selected ? '#F4F7FF' : accentCss);
+      card.title.setText(track.name).setColor(selected ? '#FFFFFF' : '#C6D2DF');
+      const sign = id === 'dodgeCd' ? '-' : '+';
+      card.stat.setText(`${track.stat}   ${sign}${track.perLevel}${track.unit}`).setColor(selected ? accentCss : '#8FA8C8');
+      card.level.setText(`Lv.${lv}  →  Lv.${lv + 1}    /    上限 ${track.maxLevel}`);
+      card.pips.setText(`${'■'.repeat(lv)}${'□'.repeat(track.maxLevel - lv)}`);
+      card.desc.setText(UPGRADE_DESCRIPTIONS[id]);
+    });
+  }
+
+  private openUpgradePicker(kind: CrystalKind): boolean {
+    const choices = availableUpgrades(kind, this.run.upgrades);
+    if (choices.length === 0) {
+      this.showToast('本类强化已满  //  晶块能量已吸收', '#F5C451');
+      return false;
+    }
+    this.pickerChoices = choices;
+    this.pickerChoice = 0;
+    this.pickerOpen = true;
+    this.pickerAccent = kind === 'BLUE' ? ART.voltCyan : kind === 'PURPLE' ? ART.titanPurple : ART.rewardGold;
+    this.upgradeIcon.setTexture(`crystal-${kind.toLowerCase()}`);
+    this.upgradeTitle.setText(`获得 ${CRYSTAL_LABEL[kind]}`);
+    this.drawUpgradePickerFrame(this.pickerAccent);
+    this.renderUpgradePicker();
+    this.upgradeDim.setInteractive();
+    this.upgradeCards.forEach((card) => card.rect.setInteractive({ useHandCursor: true }));
+    this.upgradeBox.setVisible(true).setAlpha(0);
+    this.tweens.killTweensOf(this.upgradeBox);
+    this.tweens.add({ targets: this.upgradeBox, alpha: 1, duration: 130, ease: 'Cubic.Out' });
+
+    const body = this.player.body as Phaser.Physics.Arcade.Body;
+    body.setVelocityX(0);
+    this.physics.pause();
+    return true;
+  }
+
+  private closeUpgradePicker(): void {
+    this.tweens.killTweensOf(this.upgradeBox);
+    this.upgradeBox.setVisible(false);
+    this.upgradeDim.disableInteractive();
+    this.upgradeCards.forEach((card) => card.rect.disableInteractive());
+    this.pickerOpen = false;
+    this.pickerChoices = [];
+    if (this.physics.world.isPaused) this.physics.resume();
+  }
+
+  private chooseUpgrade(index: number): void {
+    if (!this.pickerOpen) return;
+    const id = this.pickerChoices[index];
+    if (!id) return;
+    const track = UPGRADE_TRACKS[id];
+    this.run.upgrades = addUpgradeLevel(this.run.upgrades, id);
+    const lv = this.run.upgrades[id];
+    const sign = id === 'dodgeCd' ? '-' : '+';
+    this.closeUpgradePicker();
+    audio.success();
+    this.showToast(`${track.name} Lv.${lv}  //  ${track.stat} ${sign}${track.perLevel}${track.unit}`, '#7dffb0');
+    this.syncHud();
+  }
+
+  private handlePickerKey = (event: KeyboardEvent): void => {
+    if (!this.pickerOpen) return;
+    const key = event.key;
+    if (key === '1' || key === '2') {
+      event.preventDefault();
+      const index = Number(key) - 1;
+      if (index < this.pickerChoices.length) {
+        this.pickerChoice = index;
+        this.renderUpgradePicker();
+        this.chooseUpgrade(index);
+      }
+      return;
+    }
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      event.preventDefault();
+      const length = this.pickerChoices.length;
+      if (length < 2) return;
+      this.pickerChoice = (this.pickerChoice + (key === 'ArrowRight' ? 1 : -1) + length) % length;
+      audio.uiMove();
+      this.renderUpgradePicker();
+      return;
+    }
+    if (key === 'Enter') {
+      event.preventDefault();
+      this.chooseUpgrade(this.pickerChoice);
+    }
+  };
 
   private buildResultPanel(): void {
     const { width, height } = this.scale;
@@ -777,7 +987,6 @@ export default class CrystalHuntScene extends Phaser.Scene {
     this.run.zoneIndex = zoneIndex;
     this.run.zoneElapsedMs = 0;
     this.showZoneBanner(zoneIndex);
-    this.saveCheckpoint();
   }
 
   private showZoneBanner(index: number): void {
@@ -817,7 +1026,8 @@ export default class CrystalHuntScene extends Phaser.Scene {
       const entryCrystals = this.run.collectedIds.filter((id) => id.startsWith('entry-')).length;
       if (entryCrystals >= 3) this.solvePuzzle('entry-power', 'entry');
       if (crystal.id === 'phase-core') this.solvePuzzle('phase-core', 'phase-chamber');
-      this.saveCheckpoint();
+      // 拾取后立即在当前关卡内询问强化二选一，不切入独立升级界面
+      this.openUpgradePicker(crystal.kind);
       break;
     }
   }
@@ -921,7 +1131,6 @@ export default class CrystalHuntScene extends Phaser.Scene {
       this.solvePuzzle(puzzleId, gateId);
       if (kind === 'energy') this.revealSecret();
     }
-    this.saveCheckpoint();
   }
 
   private refreshSequence(kind: 'energy' | 'mech' | 'core'): void {
@@ -948,7 +1157,6 @@ export default class CrystalHuntScene extends Phaser.Scene {
     this.setPhaseVisual(this.run.phaseInverted);
     audio.phase();
     this.showToast(this.run.phaseInverted ? 'PHASE INVERTED  //  bridge unstable' : 'PHASE RESTORED', '#d9a5ff');
-    this.saveCheckpoint();
   }
 
   private setPhaseVisual(active: boolean): void {
@@ -976,7 +1184,6 @@ export default class CrystalHuntScene extends Phaser.Scene {
     if (gateId) this.openGate(gateId);
     audio.success();
     this.showToast('PUZZLE SOLVED  //  +150', '#7dffb0');
-    this.saveCheckpoint();
   }
 
   private openGate(id: string): void {
@@ -1040,7 +1247,6 @@ export default class CrystalHuntScene extends Phaser.Scene {
     if (zone.id === 'phase-chamber') this.setPhaseVisual(true);
     audio.error();
     this.showToast(`ZONE ${zone.code} SKIPPED  //  -${zone.skipPenalty}`, '#ff4bd8');
-    this.saveCheckpoint();
   }
 
   private liveScore(): number {
@@ -1079,7 +1285,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
         hiddenAreaFound: this.run.hiddenAreaFound,
         skipped: this.run.skippedZones.length,
       };
-      setFullMatchReport(report);
+      setFullMatchReport(report, this.run.upgrades);
       this.resultTitle.setText('EXPLORATION COMPLETE');
       this.resultDetail.setText(
         [
@@ -1087,10 +1293,11 @@ export default class CrystalHuntScene extends Phaser.Scene {
           `TIME        ${formatTime(this.run.elapsedMs)}`,
           `CRYSTALS    BLUE ${report.crystals.BLUE}  PURPLE ${report.crystals.PURPLE}  GOLD ${report.crystals.GOLD}`,
           `PUZZLES     ${report.puzzles} / 5      HIDDEN  ${report.hiddenAreaFound ? 'YES' : 'NO'}`,
-          `本场奖励仅用于接下来的赛前临时强化`,
+          `本局强化    ${formatUpgradeSummary(this.run.upgrades)}`,
+          `强化仅在本场对战生效，不保存为永久成长`,
         ].join('\n'),
       );
-      this.resultHint.setText('ENTER 进入赛前准备        ESC 返回赛前准备');
+      this.resultHint.setText('ENTER 进入整备        ESC 返回整备');
       this.resultBox.setVisible(true);
       return;
     }
@@ -1107,15 +1314,9 @@ export default class CrystalHuntScene extends Phaser.Scene {
             : Math.min(this.profile.bestTimeMs, this.run.elapsedMs)
           : this.profile.bestTimeMs,
       totalCrystals: this.profile.totalCrystals + totalCrystals,
-      crystals: {
-        BLUE: this.profile.crystals.BLUE + this.run.crystals.BLUE,
-        PURPLE: this.profile.crystals.PURPLE + this.run.crystals.PURPLE,
-        GOLD: this.profile.crystals.GOLD + this.run.crystals.GOLD,
-      },
       completedZones: [...new Set([...this.profile.completedZones, ...completedZones])],
     };
     saveProfile(this.profile);
-    clearRun(this.profileName);
 
     const rank = finalScore >= 2800 ? 'S' : finalScore >= 2100 ? 'A' : finalScore >= 1450 ? 'B' : 'C';
     this.resultTitle.setText(`CHAPTER 01  //  ${rank}`);
@@ -1126,17 +1327,11 @@ export default class CrystalHuntScene extends Phaser.Scene {
         `CRYSTALS    ${totalCrystals}      HIDDEN  ${this.run.hiddenAreaFound ? 'YES' : 'NO'}`,
         `PUZZLES     ${this.run.solvedPuzzles.length} / 5      SKIPPED  ${this.run.skippedZones.length}`,
         `BONUS       +${noSkipBonus + speedBonus}`,
+        `本局强化    ${formatUpgradeSummary(this.run.upgrades)}`,
       ].join('\n'),
     );
-    this.resultHint.setText('ENTER 再次挑战        ESC 返回主菜单');
+    this.resultHint.setText('ENTER 再次挑战        ESC 返回角色选择');
     this.resultBox.setVisible(true);
-  }
-
-  private saveCheckpoint(): void {
-    if (this.isMatch) return;
-    if (!this.player || this.completed) return;
-    this.run.resumeX = this.player.x;
-    saveRun(this.profileName, { ...this.run, crystals: { ...this.run.crystals } });
   }
 
   private respawn(): void {
@@ -1146,7 +1341,6 @@ export default class CrystalHuntScene extends Phaser.Scene {
     this.coyoteMs = 0;
     this.jumpBufferMs = 0;
     this.showToast('ENERGY SIGNAL RESTORED', '#8ff6ff');
-    this.saveCheckpoint();
   }
 
   private updateRig(time: number, dtMs: number): void {
@@ -1205,17 +1399,17 @@ export default class CrystalHuntScene extends Phaser.Scene {
   }
 
   private handleEnter = (): void => {
-    if (!this.completed) return;
+    if (this.pickerOpen || !this.completed) return;
     if (this.isMatch) {
       this.scene.start('FullMatchScene');
       return;
     }
     this.run = createRun();
-    saveRun(this.profileName, this.run);
     this.scene.restart({ profileName: this.profileName, fighter: this.fighter });
   };
 
   private leaveToProfile = (): void => {
+    if (this.pickerOpen) return;
     if (this.isMatch) {
       this.scene.start('FullMatchScene');
       return;
@@ -1224,7 +1418,6 @@ export default class CrystalHuntScene extends Phaser.Scene {
       this.scene.start('MainMenuScene');
       return;
     }
-    this.saveCheckpoint();
     this.scene.start('ExploreProfileScene');
   };
 }

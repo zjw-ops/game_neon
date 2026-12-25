@@ -41,22 +41,23 @@ export function buildCrystalBackdrop(scene: Phaser.Scene, groundY: number, viewW
   sky.fillStyle(0x0b121b, 1);
   sky.fillRect(0, groundY - 60, viewWidth, viewWidth);
 
-  // 远景：设施外部巨型结构剪影（真实横向视差 0.1）
+  // 使用专为横幅视口绘制的像素背景条：完整展示巨构与设备，不再只截到全屏原图的顶部天空
+  const farKey = scene.textures.exists('lab_far_strip') ? 'lab_far_strip' : 'lab_far';
+  const midKey = scene.textures.exists('lab_mid_strip') ? 'lab_mid_strip' : 'lab_mid';
   const farBg = scene.add
-    .tileSprite(0, groundY - 320, viewWidth, 250, 'lab_far')
+    .tileSprite(0, groundY - 250, viewWidth, 250, farKey)
     .setOrigin(0, 0)
     .setScrollFactor(0)
     .setDepth(1)
-    .setAlpha(0.55);
+    .setAlpha(0.92);
 
-  // 中景：工业设备与平台剪影（视差 0.28，压在走廊墙板之后）
+  // 中景：透明底工业设备与管线（视差由场景 update 驱动，压在走廊墙板之后）
   const midBg = scene.add
-    .tileSprite(0, groundY - 245, viewWidth, 230, 'lab_mid')
+    .tileSprite(0, groundY - 236, viewWidth, 240, midKey)
     .setOrigin(0, 0)
     .setScrollFactor(0)
     .setDepth(2)
-    .setAlpha(0.32)
-    .setTint(0x7d97b8);
+    .setAlpha(0.82);
 
   return { farBg, midBg };
 }

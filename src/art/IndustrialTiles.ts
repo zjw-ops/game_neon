@@ -1,10 +1,10 @@
 import Phaser from 'phaser';
 
 /**
- * 复用项目已有的模块化金属 tileset（public/assets/tilesets/lab_tiles.png，纯矢量 SVG 生成）
- * 与三层视差远景素材，通过 Canvas 预拼成无缝条带纹理，供探索关卡与竞技场直接使用。
+ * 复用项目的 32-bit / Hi-Bit 像素模块化金属 tileset（lab_tiles.png）
+ * 与三层像素视差素材，通过 Canvas 预拼成无缝条带纹理，供探索关卡、竞技场和菜单直接使用。
  *
- * 这样避免大量零散 Sprite，同时保证金属高光、铆钉、倒角与地面接缝严格一致。
+ * 所有离屏拼接关闭 imageSmoothing，保证金属倒角、铆钉、导能槽与门页像素边缘锐利一致。
  */
 
 const T = {
@@ -28,18 +28,24 @@ export function preloadIndustrialAssets(scene: Phaser.Scene): void {
   if (!scene.textures.exists('lab_tiles')) scene.load.image('lab_tiles', 'assets/tilesets/lab_tiles.png');
   if (!scene.textures.exists('lab_far')) scene.load.image('lab_far', 'assets/backgrounds/far/lab_far.png');
   if (!scene.textures.exists('lab_mid')) scene.load.image('lab_mid', 'assets/backgrounds/middle/lab_mid.png');
+  if (!scene.textures.exists('lab_far_strip')) scene.load.image('lab_far_strip', 'assets/backgrounds/far/lab_far_strip.png');
+  if (!scene.textures.exists('lab_mid_strip')) scene.load.image('lab_mid_strip', 'assets/backgrounds/middle/lab_mid_strip.png');
 }
 
 export function buildModularTextures(scene: Phaser.Scene): void {
+  for (const key of ['lab_tiles', 'lab_far', 'lab_mid', 'lab_far_strip', 'lab_mid_strip']) {
+    if (scene.textures.exists(key)) scene.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
+  }
   if (scene.textures.exists('mod_floor')) return;
   const img = scene.textures.get('lab_tiles').getSourceImage() as CanvasImageSource;
   const make = (key: string, w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void): void => {
     const tex = scene.textures.createCanvas(key, w, h);
     if (!tex) return;
     const ctx = tex.getContext();
-    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, w, h);
     draw(ctx);
+    tex.setFilter(Phaser.Textures.FilterMode.NEAREST);
     tex.refresh();
   };
 

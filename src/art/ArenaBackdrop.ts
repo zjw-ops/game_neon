@@ -48,8 +48,10 @@ export function buildNeonCoreArena(
   const far = scene.add.graphics().setDepth(0);
   far.fillGradientStyle(0x0b121c, 0x0b121c, 0x132338, 0x132338, 1);
   far.fillRect(0, 0, width, groundY);
-  if (scene.textures.exists('lab_far')) {
-    scene.add.tileSprite(0, groundY - 300, width, 250, 'lab_far').setOrigin(0, 0).setDepth(0).setAlpha(0.32);
+  const farKey = scene.textures.exists('lab_far_strip') ? 'lab_far_strip' : 'lab_far';
+  scene.add.tileSprite(0, groundY - 250, width, 250, farKey).setOrigin(0, 0).setDepth(0).setAlpha(0.58);
+  if (scene.textures.exists('lab_mid_strip')) {
+    scene.add.tileSprite(0, groundY - 236, width, 240, 'lab_mid_strip').setOrigin(0, 0).setDepth(1).setAlpha(0.26);
   }
 
   // MID：大厅墙体与反应炉核心装置

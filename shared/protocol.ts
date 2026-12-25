@@ -128,6 +128,17 @@ export interface PlayerSnapshot {
   explore: ExplorationReport | null;
 }
 
+/** GET /health 返回的房间摘要，用做画布房间列表与快速加入 */
+export interface RoomSummary {
+  code: string;
+  players: number;
+  maxPlayers: number;
+  mode: MatchMode;
+  phase: GamePhase;
+  joinable: boolean;
+  slots: Array<{ slot: number; name: string; ready: boolean }>;
+}
+
 export interface Snapshot {
   tick: number;
   /** 服务器单调时间（ms） */

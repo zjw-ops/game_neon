@@ -17,10 +17,10 @@ import {
   EXPLORATION_LAYOUT,
   EXPLORATION_TUNING,
   EXPLORE_SCORE,
-  SKIP_KEY,
   ZONES,
   type CrystalKind,
 } from '@/config/exploration.config';
+import { keyLabel, loadBindings, type ControlBinding } from '@/config/controls.config';
 import { audio } from '@/systems/AudioManager';
 import {
   createRun,
@@ -137,6 +137,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
   private mechProgress: number[] = [];
   private coreProgress: number[] = [];
 
+  private bindings!: ControlBinding;
   private keys!: {
     left: Phaser.Input.Keyboard.Key[];
     right: Phaser.Input.Keyboard.Key[];
@@ -230,8 +231,8 @@ export default class CrystalHuntScene extends Phaser.Scene {
     this.applySavedState();
     const body = this.player.body as Phaser.Physics.Arcade.Body;
     this.rig = new FighterRig(this, this.fighter, this.player.x, body.bottom, PLAYER_DEPTH);
-    this.createHud();
     this.bindControls();
+    this.createHud();
 
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
     this.cameras.main.setDeadzone(320, 160);
@@ -643,12 +644,13 @@ export default class CrystalHuntScene extends Phaser.Scene {
     const keyboard = this.input.keyboard;
     if (!keyboard) throw new Error('键盘输入不可用');
     const key = (name: string): Phaser.Input.Keyboard.Key => keyboard.addKey(name, true, true);
+    this.bindings = loadBindings();
     this.keys = {
-      left: [key('A'), key('LEFT')],
-      right: [key('D'), key('RIGHT')],
-      jump: [key('W'), key('UP'), key('SPACE')],
-      interact: key('E'),
-      skip: key(SKIP_KEY),
+      left: this.bindings.left.map(key),
+      right: this.bindings.right.map(key),
+      jump: this.bindings.jump.map(key),
+      interact: key(this.bindings.interact[0]),
+      skip: key(this.bindings.skip[0]),
     };
 
     this.input.once('pointerdown', () => audio.unlock());
@@ -705,8 +707,10 @@ export default class CrystalHuntScene extends Phaser.Scene {
 
     // 底部：克制的操作提示条
     const footPanel = createPanel(this, { x: width / 2 - 250, y: height - 36, w: 500, h: 26, cut: 8, alpha: 0.78 }, hudRoot);
+    const { left, right, jump, interact, skip } = this.bindings;
+    const hint = `${keyLabel(left[0])} / ${keyLabel(right[0])} 移动    ${keyLabel(jump[0])} 跳跃    ${keyLabel(interact[0])} 交互    ${keyLabel(skip[0])} 跳区    ESC 返回`;
     const footText = this.add
-      .text(250, 13, 'A / D 移动    W 跳跃    E 交互    TAB 跳区    ESC 返回', textStyle(11.5, '#AEBBCB'))
+      .text(250, 13, hint, textStyle(11.5, '#AEBBCB'))
       .setOrigin(0.5);
     footPanel.add(footText);
 
@@ -1097,7 +1101,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
       return;
     }
 
-    this.promptText.setText(`[ E ]  ${nearest.label}`).setVisible(true);
+    this.promptText.setText(`[ ${keyLabel(this.bindings.interact[0])} ]  ${nearest.label}`).setVisible(true);
     this.interactionGlow
       .setVisible(true)
       .setPosition(nearest.x, nearest.y - 18)
@@ -1382,7 +1386,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
     void accent;
     const remaining = Math.max(0, zone.skipUnlockMs - this.run.zoneElapsedMs);
     this.skipText.setText(
-      remaining <= 0 ? 'TAB 可跳过本区（扣减探索分数）' : `跳区解锁倒计时  ${Math.ceil(remaining / 1000)}s`,
+      remaining <= 0 ? `${keyLabel(this.bindings.skip[0])} 可跳过本区（扣减探索分数）` : `跳区解锁倒计时  ${Math.ceil(remaining / 1000)}s`,
     );
     this.skipText.setColor(remaining <= 0 ? '#F5C451' : '#8FA8C8');
   }

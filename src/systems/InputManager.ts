@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import type { PlayerInput } from '@shared/protocol';
-import { DEFAULT_BINDING, type Action, type Binding } from '@/config/controls.config';
+import { loadBindings, type Action, type Binding } from '@/config/controls.config';
 
 type EdgeAction = 'jump' | 'light' | 'heavy' | 'dodge';
 
@@ -24,14 +24,14 @@ export class InputManager {
 
   constructor(
     private readonly scene: Phaser.Scene,
-    binding: Binding = DEFAULT_BINDING,
+    binding: Binding = loadBindings(),
   ) {
     const keyboard = scene.input.keyboard;
     if (!keyboard) throw new Error('键盘输入不可用');
     this.keyboard = keyboard;
 
     const map = {} as Record<Action, Phaser.Input.Keyboard.Key[]>;
-    for (const action of Object.keys(binding) as Action[]) {
+    for (const action of ['left', 'right', 'jump', 'light', 'heavy', 'dodge', 'block'] as const) {
       map[action] = binding[action]
         .map((name) => keyboard.addKey(name, true, false) as Phaser.Input.Keyboard.Key | null)
         .filter((key): key is Phaser.Input.Keyboard.Key => key !== null);

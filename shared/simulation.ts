@@ -138,12 +138,12 @@ export function stepMatch(
   inputs: [PlayerInput, PlayerInput],
   stats: [FighterStats, FighterStats],
   dt: number,
-  options?: { trainingDummy: boolean },
+  options?: { trainingDummy: boolean; dummyGuard?: boolean },
 ): HitEvent[] {
   faceOpponent(sims[0], sims[1].x);
   faceOpponent(sims[1], sims[0].x);
   stepPlayer(sims[0], inputs[0], stats[0], dt, false);
-  stepPlayer(sims[1], inputs[1], stats[1], dt, false);
+  stepPlayer(sims[1], inputs[1], stats[1], dt, false, options?.trainingDummy && options.dummyGuard);
 
   // 角色身体软碰撞：避免两人完全重叠在一起（保留贴身缠斗空间）
   if (sims[0].state !== 'DEAD' && sims[1].state !== 'DEAD') {
@@ -184,7 +184,7 @@ function bodyOverlap(a: Pick<SimState, 'x' | 'y'>, b: Pick<SimState, 'x' | 'y'>,
   return Math.max(0, totalWidth * 0.42 - Math.abs(a.x - b.x));
 }
 
-function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: number, freeFacing: boolean): void {
+function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: number, freeFacing: boolean, holdGuard = false): void {
   sim.stateTime += dt;
   sim.dodgeCooldown = Math.max(0, sim.dodgeCooldown - dt);
   sim.invuln = Math.max(0, sim.invuln - dt);
@@ -216,6 +216,7 @@ function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: 
     if (sim.hitstun <= 0) {
       if (strongKnockback) sim.vx = 0;
       setNeutral(sim);
+      if (holdGuard && sim.grounded) startBlock(sim);
     }
     return;
   }
@@ -242,7 +243,7 @@ function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: 
     sim.vx = approach(sim.vx, 0, ARENA.friction * dt);
     integrate(sim, dt);
     sim.x = clampX(sim.x, sim);
-    if (!input.block || sim.blockTime >= COMBAT.blockMaxHold) {
+    if (!holdGuard && (!input.block || sim.blockTime >= COMBAT.blockMaxHold)) {
       sim.blockCooldown = COMBAT.blockCooldown;
       setNeutral(sim);
     }
@@ -272,13 +273,8 @@ function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: 
     sim.x = clampX(sim.x, sim);
     return;
   }
-  if (input.block && sim.grounded && sim.blockCooldown <= 0) {
-    sim.state = 'BLOCK';
-    sim.stateTime = 0;
-    sim.blockTime = 0;
-    sim.attackKind = null;
-    sim.attackPhase = null;
-    sim.attackStage = 0;
+  if (sim.grounded && (holdGuard || (input.block && sim.blockCooldown <= 0))) {
+    startBlock(sim);
     sim.vx = approach(sim.vx, 0, ARENA.accel * dt);
     integrate(sim, dt);
     sim.x = clampX(sim.x, sim);
@@ -359,6 +355,15 @@ function startHeavy(sim: SimState): void {
   sim.comboWindow = 0;
   sim.blockTime = 0;
   sim.vx *= 0.2;
+}
+
+function startBlock(sim: SimState): void {
+  sim.state = 'BLOCK';
+  sim.stateTime = 0;
+  sim.blockTime = 0;
+  sim.attackKind = null;
+  sim.attackPhase = null;
+  sim.attackStage = 0;
 }
 
 function startDodge(sim: SimState, dir: 1 | -1, stats: FighterStats): void {

@@ -25,10 +25,11 @@ const METRIC_LABELS = {
 };
 
 type Metrics = Record<keyof typeof METRIC_LABELS, number>;
-type TrainingData = { fighter?: FighterKind };
+type TrainingData = { fighter?: FighterKind; dummyGuard?: boolean };
 
 export default class TrainingScene extends Phaser.Scene {
   private fighter: FighterKind = 'VOLT';
+  private dummyGuard = false;
   private sims!: [SimState, SimState];
   private controls!: InputManager;
   private fx!: BattleEffects;
@@ -48,8 +49,9 @@ export default class TrainingScene extends Phaser.Scene {
     super('TrainingScene');
   }
 
-  create({ fighter = 'VOLT' }: TrainingData = {}): void {
+  create({ fighter = 'VOLT', dummyGuard = false }: TrainingData = {}): void {
     this.fighter = fighter;
+    this.dummyGuard = dummyGuard;
     this.accumulator = 0;
     this.elapsed = 0;
     this.comboUntil = 0;
@@ -147,7 +149,7 @@ export default class TrainingScene extends Phaser.Scene {
       [this.controls.sample(), EMPTY_INPUT],
       [FIGHTER_STATS[this.fighter], FIGHTER_STATS[DUMMY_FIGHTER]],
       TICK_MS / 1000,
-      { trainingDummy: true },
+      { trainingDummy: true, dummyGuard: this.dummyGuard },
     );
     if (!wasActive && player.attackPhase === 'ACTIVE') {
       const heavy = player.attackKind === 'HEAVY';
@@ -171,19 +173,28 @@ export default class TrainingScene extends Phaser.Scene {
 
   private recordHit(hit: HitEvent): void {
     const metrics = this.metrics;
-    metrics.combo += 1;
     metrics.damage = hit.damage;
-    metrics.comboDamage += hit.damage;
     metrics.totalDamage += hit.damage;
-    metrics.maxCombo = Math.max(metrics.maxCombo, metrics.combo);
-    metrics.maxComboDamage = Math.max(metrics.maxComboDamage, metrics.comboDamage);
-    this.comboUntil = this.elapsed + COMBAT.comboWindowMs;
+    if (hit.blocked) {
+      metrics.combo = 0;
+      metrics.comboDamage = 0;
+      audio.block();
+      this.fx.shield(hit.x, hit.y, this.sims[1].facing);
+    } else {
+      metrics.combo += 1;
+      metrics.comboDamage += hit.damage;
+      metrics.maxCombo = Math.max(metrics.maxCombo, metrics.combo);
+      metrics.maxComboDamage = Math.max(metrics.maxComboDamage, metrics.comboDamage);
+      this.comboUntil = this.elapsed + COMBAT.comboWindowMs;
+      audio.hit(hit.heavy, metrics.combo);
+    }
     this.updateMetrics();
 
     this.fx.impact(hit.x, hit.y, hit.blocked, hit.heavy);
-    audio.hit(hit.heavy, metrics.combo);
-    const label = this.add.text(hit.x, hit.y - 42, String(hit.damage), {
-      ...textStyle(hit.heavy ? 34 : 26, hit.heavy ? '#f5c451' : '#f4f7ff', true),
+    const damageText = hit.blocked ? `格挡 ${hit.damage}` : String(hit.damage);
+    const color = hit.blocked ? '#79ebff' : hit.heavy ? '#f5c451' : '#f4f7ff';
+    const label = this.add.text(hit.x, hit.y - 42, damageText, {
+      ...textStyle(hit.heavy && !hit.blocked ? 34 : 26, color, true),
       stroke: '#05060f',
       strokeThickness: 5,
     }).setOrigin(0.5).setDepth(24);
@@ -203,6 +214,14 @@ export default class TrainingScene extends Phaser.Scene {
       this.add.text(20, 12, '训练房', textStyle(30, '#f4f7ff', true)),
       this.add.text(22, 52, '离线单人  /  攻击与键位测试', textStyle(14, '#a9bfce')),
     ]);
+    const guardLabel = () => `假人防御：${this.dummyGuard ? '开启' : '关闭'}`;
+    const guardButton = this.addButton(header, 486, 22, 175, guardLabel(), () => {
+      this.dummyGuard = !this.dummyGuard;
+      guardButton.setText(guardLabel()).setColor(this.dummyGuard ? '#79ebff' : '#f4f7ff');
+      audio.unlock();
+      audio.uiSelect();
+    });
+    if (this.dummyGuard) guardButton.setColor('#79ebff');
     this.addButton(header, 674, 22, 164, `角色：${this.fighter}`, () => {
       this.reset(this.fighter === 'VOLT' ? 'TITAN' : 'VOLT');
     });
@@ -238,7 +257,7 @@ export default class TrainingScene extends Phaser.Scene {
     inputs.add(this.stateText);
   }
 
-  private addButton(parent: Phaser.GameObjects.Container, x: number, y: number, width: number, label: string, action: () => void): void {
+  private addButton(parent: Phaser.GameObjects.Container, x: number, y: number, width: number, label: string, action: () => void): Phaser.GameObjects.Text {
     const button = this.add.rectangle(x, y, width, 36, 0x153049).setOrigin(0).setStrokeStyle(1, 0x436178)
       .setInteractive({ useHandCursor: true });
     button.on('pointerover', () => button.setStrokeStyle(1, ART.voltCyan));
@@ -246,12 +265,13 @@ export default class TrainingScene extends Phaser.Scene {
     button.on('pointerdown', action);
     const text = this.add.text(x + width / 2, y + 18, label, textStyle(14, '#f4f7ff', true)).setOrigin(0.5);
     parent.add([button, text]);
+    return text;
   }
 
   private reset(fighter = this.fighter): void {
     audio.unlock();
     audio.uiSelect();
-    this.scene.restart({ fighter });
+    this.scene.restart({ fighter, dummyGuard: this.dummyGuard });
   }
 
   private leave(): void {

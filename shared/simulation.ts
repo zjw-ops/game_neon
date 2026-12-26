@@ -483,6 +483,10 @@ function collectHit(
     knockback = 0;
     knockbackBodyWidths += COMBAT.strongKnockbackBodyWidths;
   }
+  if (attacker.attackKind === 'LIGHT' && !finisher) {
+    knockback *= attackerStats.lightOpenerKnockbackMul;
+    knockbackBodyWidths *= attackerStats.lightOpenerKnockbackMul;
+  }
   // 常驻伤害减免（防御强化）先于格挡减免结算
   damage *= 1 - defenderStats.damageReduction;
   if (blocked) {

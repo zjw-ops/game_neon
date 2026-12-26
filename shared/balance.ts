@@ -44,6 +44,8 @@ export interface FighterStats {
   damageReduction: number;
   /** 格挡伤害减免比例 (0~1) */
   blockReduction: number;
+  /** 轻攻击第一、二段的水平击退倍率。 */
+  lightOpenerKnockbackMul: number;
   /** 每次攻击附加的水平击退距离，以受击者身位为单位。 */
   bonusKnockbackBodyWidths: number;
   /** 轻攻击连段输入窗口（秒） */
@@ -65,6 +67,7 @@ export const FIGHTER_STATS: Record<FighterKind, FighterStats> = {
     attackSpeed: 1,
     damageReduction: 0,
     blockReduction: 0.75,
+    lightOpenerKnockbackMul: 1,
     bonusKnockbackBodyWidths: 0,
     comboWindow: 0.3,
     light: { windup: 0.06, active: 0.09, recovery: 0.15, damage: 10, range: 80, height: 60, yOffset: -100, knockback: 150 },
@@ -82,6 +85,7 @@ export const FIGHTER_STATS: Record<FighterKind, FighterStats> = {
     attackSpeed: 1,
     damageReduction: 0,
     blockReduction: 0.75,
+    lightOpenerKnockbackMul: 0,
     bonusKnockbackBodyWidths: 0.5,
     comboWindow: 0.34,
     light: { windup: 0.1, active: 0.12, recovery: 0.27, damage: 16, range: 104, height: 72, yOffset: -116, knockback: 200 },

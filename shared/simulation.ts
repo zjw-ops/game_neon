@@ -113,13 +113,14 @@ export function stepSim(sim: SimState, input: PlayerInput, stats: FighterStats, 
 }
 
 /**
- * 双人同步推进并结算互相命中（服务器权威）。
+ * 双人同步推进并结算命中。训练时槽位 1 保持原位和生命值，仍报告伤害和播放受击。
  */
 export function stepMatch(
   sims: [SimState, SimState],
   inputs: [PlayerInput, PlayerInput],
   stats: [FighterStats, FighterStats],
   dt: number,
+  options?: { trainingDummy: boolean },
 ): HitEvent[] {
   stepPlayer(sims[0], inputs[0], stats[0], dt);
   stepPlayer(sims[1], inputs[1], stats[1], dt);
@@ -130,10 +131,14 @@ export function stepMatch(
     const dx = sims[1].x - sims[0].x;
     const overlap = minGap - Math.abs(dx);
     if (overlap > 0 && Math.abs(sims[0].y - sims[1].y) < 90) {
-      const push = overlap * 0.5;
       const dir = dx >= 0 ? 1 : -1;
-      sims[0].x = clampX(sims[0].x - dir * push, sims[0]);
-      sims[1].x = clampX(sims[1].x + dir * push, sims[1]);
+      if (options?.trainingDummy) {
+        sims[0].x = clampX(sims[0].x - dir * overlap, sims[0]);
+      } else {
+        const push = overlap * 0.5;
+        sims[0].x = clampX(sims[0].x - dir * push, sims[0]);
+        sims[1].x = clampX(sims[1].x + dir * push, sims[1]);
+      }
     }
   }
 
@@ -145,7 +150,10 @@ export function stepMatch(
   if (hit10) pending.push(hit10);
 
   const events: HitEvent[] = [];
-  for (const hit of pending) applyHit(sims, hit, events);
+  for (const hit of pending) {
+    const hitsDummy = options?.trainingDummy === true && hit.defenderSlot === 1;
+    applyHit(sims, hit, events, hitsDummy);
+  }
   return events;
 }
 
@@ -440,13 +448,13 @@ function collectHit(
   };
 }
 
-function applyHit(sims: [SimState, SimState], hit: PendingHit, events: HitEvent[]): void {
+function applyHit(sims: [SimState, SimState], hit: PendingHit, events: HitEvent[], hitsDummy: boolean): void {
   const attacker = sims[hit.attackerSlot];
   const defender = sims[hit.defenderSlot];
   if (defender.state === 'DEAD') return;
 
   attacker.attackHasHit = true;
-  defender.hp = Math.max(0, defender.hp - hit.damage);
+  if (!hitsDummy) defender.hp = Math.max(0, defender.hp - hit.damage);
 
   defender.state = 'HIT';
   defender.stateTime = 0;
@@ -457,9 +465,9 @@ function applyHit(sims: [SimState, SimState], hit: PendingHit, events: HitEvent[
   defender.comboWindow = 0;
   defender.blockTime = 0;
   defender.hitstun = hit.blocked ? COMBAT.blockStun : hit.heavy ? COMBAT.hitstunHeavy : COMBAT.hitstunLight;
-  defender.vx = -hit.attackerDir * hit.knockback;
+  defender.vx = hitsDummy ? 0 : -hit.attackerDir * hit.knockback;
 
-  if (!hit.blocked && hit.heavy) {
+  if (!hitsDummy && !hit.blocked && hit.heavy) {
     defender.vy = COMBAT.knockbackUpHeavy;
     defender.grounded = false;
   }

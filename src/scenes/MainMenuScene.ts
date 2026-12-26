@@ -21,6 +21,7 @@ const ITEMS: MenuItem[] = [
   { label: 'NEON CLASH', tag: 'LAN PVP', hint: '局域网 1V1 剑术对战 · 自动匹配、创建房间或输入房间码', action: (s) => s.scene.start('ConnectScene', { mode: 'CLASH' }) },
   { label: 'CRYSTAL HUNT', tag: 'EXPLORE', hint: '单人探索解谜 · 五大区域 · 拾取晶块即时选择本局强化', action: (s) => s.scene.start('ExploreProfileScene') },
   { label: 'FULL MATCH', tag: 'FULL MATCH', hint: '完整比赛 · 探索即时选强化 → 整备 → 1V1 决战 → 综合结算', action: (s) => s.scene.start('ConnectScene', { mode: 'FULL' }) },
+  { label: 'TRAINING ROOM', tag: '离线训练', hint: '单人训练房 · 测试键位、练习连击与测量伤害', action: (s) => s.scene.start('TrainingScene', { fighter: 'VOLT' }) },
   { label: 'ART SLICE', tag: 'ART LAB', hint: '美术垂直切片 · ENERGY LAB 实验室场景与特效验收', action: (s) => s.scene.start('ArtSliceScene') },
   { label: 'SETTINGS', tag: '键位', hint: '自定义探索与对战键位', action: openKeySettings },
 ];
@@ -108,10 +109,10 @@ export default class MainMenuScene extends Phaser.Scene {
 
     // 功能菜单卡片（切角、细框、无发光滥用）
     const listX = 72;
-    const startY = 264;
+    const startY = 252;
     const cardW = 504;
     const cardH = 48;
-    const step = 62;
+    const step = 55;
 
     ITEMS.forEach((item, i) => {
       const y = startY + i * step;

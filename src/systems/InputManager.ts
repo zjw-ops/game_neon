@@ -67,7 +67,7 @@ export class InputManager {
     for (const action of EDGE_ACTIONS) this.bufferUntil[action] = 0;
   }
 
-  private isDown(action: Action): boolean {
+  isDown(action: Action): boolean {
     return this.keys[action].some((key) => key.isDown);
   }
 

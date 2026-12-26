@@ -1,10 +1,10 @@
 import Phaser from 'phaser';
-import type { PlayerInput } from '@shared/protocol';
+import { MAX_LIGHT_PRESSES, type PlayerInput } from '@shared/protocol';
 import { loadBindings, type Action, type Binding } from '@/config/controls.config';
 
-type EdgeAction = 'jump' | 'light' | 'heavy' | 'dodge';
+type EdgeAction = 'jump' | 'heavy' | 'dodge';
 
-const EDGE_ACTIONS: EdgeAction[] = ['jump', 'light', 'heavy', 'dodge'];
+const EDGE_ACTIONS: EdgeAction[] = ['jump', 'heavy', 'dodge'];
 
 /** 输入缓冲时间（毫秒）：覆盖 HitStop 与短硬直期间按下的操作，避免吞键 */
 export const INPUT_BUFFER_MS = 110;
@@ -18,8 +18,9 @@ export const INPUT_BUFFER_MS = 110;
 export class InputManager {
   private readonly keys: Record<Action, Phaser.Input.Keyboard.Key[]>;
   private readonly keyboard: Phaser.Input.Keyboard.KeyboardPlugin;
-  private readonly edgeCodes = new Map<number, EdgeAction[]>();
-  private readonly bufferUntil: Record<EdgeAction, number> = { jump: 0, light: 0, heavy: 0, dodge: 0 };
+  private readonly edgeCodes = new Map<number, (EdgeAction | 'light')[]>();
+  private readonly bufferUntil: Record<EdgeAction, number> = { jump: 0, heavy: 0, dodge: 0 };
+  private readonly lightPressExpiries: number[] = [];
   private destroyed = false;
 
   constructor(
@@ -38,7 +39,7 @@ export class InputManager {
     }
     this.keys = map;
 
-    for (const action of EDGE_ACTIONS) {
+    for (const action of [...EDGE_ACTIONS, 'light'] as const) {
       for (const key of this.keys[action]) {
         const list = this.edgeCodes.get(key.keyCode) ?? [];
         list.push(action);
@@ -56,7 +57,14 @@ export class InputManager {
     const actions = this.edgeCodes.get(event.keyCode);
     if (!actions) return;
     const expiry = performance.now() + INPUT_BUFFER_MS;
-    for (const action of actions) this.bufferUntil[action] = expiry;
+    for (const action of actions) {
+      if (action === 'light') {
+        if (this.lightPressExpiries.length === MAX_LIGHT_PRESSES) this.lightPressExpiries.shift();
+        this.lightPressExpiries.push(expiry);
+      } else {
+        this.bufferUntil[action] = expiry;
+      }
+    }
   };
 
   private onBlur = (): void => {
@@ -65,6 +73,7 @@ export class InputManager {
 
   clearBuffer(): void {
     for (const action of EDGE_ACTIONS) this.bufferUntil[action] = 0;
+    this.lightPressExpiries.length = 0;
   }
 
   isDown(action: Action): boolean {
@@ -82,11 +91,15 @@ export class InputManager {
 
   /** 每帧调用一次 */
   sample(): PlayerInput {
+    const now = performance.now();
+    const lightPresses = this.lightPressExpiries.filter((expiry) => expiry >= now).length;
+    this.lightPressExpiries.length = 0;
     return {
       left: this.isDown('left'),
       right: this.isDown('right'),
       jump: this.consumeEdge('jump'),
-      light: this.consumeEdge('light'),
+      light: lightPresses > 0,
+      lightPresses,
       heavy: this.consumeEdge('heavy'),
       dodge: this.consumeEdge('dodge'),
       block: this.isDown('block'),

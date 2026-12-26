@@ -4,7 +4,7 @@
  */
 
 import { ARENA, COMBAT, type AttackConfig, type FighterStats } from './balance';
-import type { AttackPhase, CombatState, PlayerInput } from './protocol';
+import { MAX_LIGHT_PRESSES, type AttackPhase, type CombatState, type PlayerInput } from './protocol';
 
 export interface SimState {
   /** 脚底坐标 */
@@ -26,6 +26,8 @@ export interface SimState {
   attackStage: 0 | 1 | 2 | 3;
   /** 本次挥砍是否已经命中，避免一刀多次结算 */
   attackHasHit: boolean;
+  /** 连段期间已按下、等待下一段的轻击次数。 */
+  queuedLightPresses: number;
   comboWindow: number;
   dodgeCooldown: number;
   /** 无敌剩余时间（秒） */
@@ -92,6 +94,7 @@ export function createSim(x: number, y: number, stats: FighterStats): SimState {
     attackPhase: null,
     attackStage: 0,
     attackHasHit: false,
+    queuedLightPresses: 0,
     comboWindow: 0,
     dodgeCooldown: 0,
     invuln: 0,
@@ -256,8 +259,10 @@ function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: 
     sim.x = clampX(sim.x, sim);
     return;
   }
-  if (input.light && sim.grounded) {
+  const lightPresses = input.lightPresses ?? Number(input.light);
+  if (lightPresses > 0 && sim.grounded) {
     if (freeFacing && dir !== 0) sim.facing = dir;
+    sim.queuedLightPresses = Math.min(MAX_LIGHT_PRESSES, lightPresses) - 1;
     startLightStage(sim, 1);
     integrate(sim, dt);
     sim.x = clampX(sim.x, sim);
@@ -380,12 +385,17 @@ function startDodge(sim: SimState, dir: 1 | -1, stats: FighterStats): void {
 function updateAttack(sim: SimState, input: PlayerInput, stats: FighterStats, freeFacing: boolean): void {
   const cfg = sim.attackKind === 'LIGHT' ? stats.light : stats.heavy;
 
-  // 轻攻击在收招阶段可以衔接下一段
-  if (sim.attackKind === 'LIGHT' && sim.attackPhase === 'RECOVERY' && input.light && sim.attackStage < 3) {
-    const dir = movementDirection(input);
-    if (freeFacing && dir !== 0) sim.facing = dir;
-    startLightStage(sim, sim.attackStage === 1 ? 2 : 3);
-    return;
+  // 前摇和有效帧接收预输入，进入原有收招衔接窗口后逐段消费。
+  if (sim.attackKind === 'LIGHT' && sim.attackStage < MAX_LIGHT_PRESSES) {
+    const pressed = input.lightPresses ?? Number(input.light);
+    sim.queuedLightPresses = Math.min(MAX_LIGHT_PRESSES - sim.attackStage, sim.queuedLightPresses + pressed);
+    if (sim.attackPhase === 'RECOVERY' && sim.queuedLightPresses > 0) {
+      const dir = movementDirection(input);
+      if (freeFacing && dir !== 0) sim.facing = dir;
+      sim.queuedLightPresses -= 1;
+      startLightStage(sim, sim.attackStage === 1 ? 2 : 3);
+      return;
+    }
   }
 
   const phase = sim.attackPhase;
@@ -412,6 +422,7 @@ function setNeutral(sim: SimState): void {
   sim.attackPhase = null;
   sim.attackStage = 0;
   sim.attackHasHit = false;
+  sim.queuedLightPresses = 0;
   sim.comboWindow = 0;
   sim.blockTime = 0;
 }
@@ -523,6 +534,7 @@ function applyHit(sims: [SimState, SimState], hit: PendingHit, events: HitEvent[
   defender.attackPhase = null;
   defender.attackStage = 0;
   defender.attackHasHit = false;
+  defender.queuedLightPresses = 0;
   defender.comboWindow = 0;
   defender.blockTime = 0;
   defender.hitstun = hit.blocked ? COMBAT.blockStun : hit.heavy ? COMBAT.hitstunHeavy : COMBAT.hitstunLight;

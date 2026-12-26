@@ -31,7 +31,7 @@ export interface SimState {
   /** 无敌剩余时间（秒） */
   invuln: number;
   hitstun: number;
-  /** 强击在剩余硬直期间应完成的水平击退距离，带方向。 */
+  /** 在剩余硬直期间应完成的定距击退，带方向。 */
   knockbackRemaining: number;
   /** 本次格挡已持续时间 */
   blockTime: number;
@@ -201,20 +201,17 @@ function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: 
   if (sim.state === 'HIT') {
     const previousStun = sim.hitstun;
     sim.hitstun = Math.max(0, previousStun - dt);
-    const strongKnockback = sim.knockbackRemaining !== 0;
-    if (strongKnockback) {
+    sim.vx = approach(sim.vx, 0, ARENA.friction * 0.35 * dt);
+    if (sim.knockbackRemaining !== 0) {
       // 逐步衰减剩余位移，最后一帧补足距离。场地边缘仍会截断击退。
       const fractionLeft = sim.hitstun / previousStun;
       const distance = sim.knockbackRemaining * (1 - fractionLeft ** 2);
       sim.knockbackRemaining -= distance;
-      sim.vx = distance / dt;
-    } else {
-      sim.vx = approach(sim.vx, 0, ARENA.friction * 0.35 * dt);
+      sim.x += distance;
     }
     integrate(sim, dt);
     sim.x = clampX(sim.x, sim);
     if (sim.hitstun <= 0) {
-      if (strongKnockback) sim.vx = 0;
       setNeutral(sim);
       if (holdGuard && sim.grounded) startBlock(sim);
     }
@@ -480,11 +477,18 @@ function collectHit(
     damage *= COMBAT.comboStage3DamageMul;
     knockback *= COMBAT.comboStage3KnockbackMul;
   }
+  const strongKnockback = !blocked && (heavy || finisher);
+  let knockbackBodyWidths = attackerStats.bonusKnockbackBodyWidths;
+  if (strongKnockback) {
+    knockback = 0;
+    knockbackBodyWidths += COMBAT.strongKnockbackBodyWidths;
+  }
   // 常驻伤害减免（防御强化）先于格挡减免结算
   damage *= 1 - defenderStats.damageReduction;
   if (blocked) {
     damage *= 1 - defenderStats.blockReduction;
     knockback *= COMBAT.blockKnockbackMul;
+    knockbackBodyWidths *= COMBAT.blockKnockbackMul;
   }
 
   return {
@@ -492,7 +496,7 @@ function collectHit(
     defenderSlot,
     damage: Math.max(1, Math.round(damage)),
     knockback,
-    knockbackDistance: !blocked && (heavy || finisher) ? defenderStats.bodyWidth * COMBAT.strongKnockbackBodyWidths : 0,
+    knockbackDistance: knockbackBodyWidths * defenderStats.bodyWidth,
     blocked,
     heavy,
     attackerDir,
@@ -519,7 +523,7 @@ function applyHit(sims: [SimState, SimState], hit: PendingHit, events: HitEvent[
   defender.blockTime = 0;
   defender.hitstun = hit.blocked ? COMBAT.blockStun : hit.heavy ? COMBAT.hitstunHeavy : COMBAT.hitstunLight;
   defender.knockbackRemaining = -hit.attackerDir * hit.knockbackDistance;
-  defender.vx = hitsDummy || hit.knockbackDistance > 0 ? 0 : -hit.attackerDir * hit.knockback;
+  defender.vx = hitsDummy ? 0 : -hit.attackerDir * hit.knockback;
 
   if (!hit.blocked && hit.heavy) {
     defender.vy = COMBAT.knockbackUpHeavy;

@@ -103,6 +103,8 @@ export const COMBAT = {
   comboWindowMs: 1500,
   /** 格挡时击退衰减 */
   blockKnockbackMul: 0.25,
+  /** 终结技与重击的水平击退距离按受击者身体宽度计算。 */
+  strongKnockbackBodyWidths: 1,
   /** 轻攻击第三段终结技倍率 */
   comboStage3DamageMul: 1.4,
   comboStage3KnockbackMul: 1.5,

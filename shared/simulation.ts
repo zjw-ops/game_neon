@@ -31,6 +31,8 @@ export interface SimState {
   /** 无敌剩余时间（秒） */
   invuln: number;
   hitstun: number;
+  /** 强击在剩余硬直期间应完成的水平击退距离，带方向。 */
+  knockbackRemaining: number;
   /** 本次格挡已持续时间 */
   blockTime: number;
   blockCooldown: number;
@@ -59,6 +61,7 @@ interface PendingHit {
   defenderSlot: number;
   damage: number;
   knockback: number;
+  knockbackDistance: number;
   blocked: boolean;
   heavy: boolean;
   /** 攻击者相对 defender 的方向（1 = 在右侧） */
@@ -93,6 +96,7 @@ export function createSim(x: number, y: number, stats: FighterStats): SimState {
     dodgeCooldown: 0,
     invuln: 0,
     hitstun: 0,
+    knockbackRemaining: 0,
     blockTime: 0,
     blockCooldown: 0,
   };
@@ -108,12 +112,26 @@ export function spawnSim(slot: 0 | 1, facing: 1 | -1, stats: FighterStats): SimS
  * 单角色预测：客户端本地使用，不结算命中。
  * @param dt 秒
  */
-export function stepSim(sim: SimState, input: PlayerInput, stats: FighterStats, dt: number): void {
-  stepPlayer(sim, input, stats, dt);
+export function stepSim(
+  sim: SimState,
+  input: PlayerInput,
+  stats: FighterStats,
+  dt: number,
+  opponent?: { x: number; y: number; bodyWidth: number },
+): void {
+  faceOpponent(sim, opponent?.x);
+  const previousX = sim.x;
+  stepPlayer(sim, input, stats, dt, !opponent);
+  if (opponent && bodyOverlap(sim, opponent, stats.bodyWidth + opponent.bodyWidth) > 0) {
+    const minGap = (stats.bodyWidth + opponent.bodyWidth) * 0.42;
+    const side = previousX === opponent.x ? -sim.facing : Math.sign(previousX - opponent.x);
+    sim.x = clampX(opponent.x + side * minGap, sim);
+  }
+  faceOpponent(sim, opponent?.x);
 }
 
 /**
- * 双人同步推进并结算命中。训练时槽位 1 保持原位和生命值，仍报告伤害和播放受击。
+ * 双人同步推进并结算命中。训练时槽位 1 保留生命值，仍会承受终结技和重击的击退。
  */
 export function stepMatch(
   sims: [SimState, SimState],
@@ -122,16 +140,16 @@ export function stepMatch(
   dt: number,
   options?: { trainingDummy: boolean },
 ): HitEvent[] {
-  stepPlayer(sims[0], inputs[0], stats[0], dt);
-  stepPlayer(sims[1], inputs[1], stats[1], dt);
+  faceOpponent(sims[0], sims[1].x);
+  faceOpponent(sims[1], sims[0].x);
+  stepPlayer(sims[0], inputs[0], stats[0], dt, false);
+  stepPlayer(sims[1], inputs[1], stats[1], dt, false);
 
   // 角色身体软碰撞：避免两人完全重叠在一起（保留贴身缠斗空间）
   if (sims[0].state !== 'DEAD' && sims[1].state !== 'DEAD') {
-    const minGap = (stats[0].bodyWidth + stats[1].bodyWidth) * 0.42;
-    const dx = sims[1].x - sims[0].x;
-    const overlap = minGap - Math.abs(dx);
-    if (overlap > 0 && Math.abs(sims[0].y - sims[1].y) < 90) {
-      const dir = dx >= 0 ? 1 : -1;
+    const overlap = bodyOverlap(sims[0], sims[1], stats[0].bodyWidth + stats[1].bodyWidth);
+    if (overlap > 0) {
+      const dir = sims[1].x >= sims[0].x ? 1 : -1;
       if (options?.trainingDummy) {
         sims[0].x = clampX(sims[0].x - dir * overlap, sims[0]);
       } else {
@@ -141,6 +159,10 @@ export function stepMatch(
       }
     }
   }
+
+  // 位移和身体碰撞完成后更新面向，攻击判定与当前画面使用同一方向。
+  faceOpponent(sims[0], sims[1].x);
+  faceOpponent(sims[1], sims[0].x);
 
   // 先收集双方命中再统一结算，保证同帧对拼公平
   const pending: PendingHit[] = [];
@@ -157,7 +179,12 @@ export function stepMatch(
   return events;
 }
 
-function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: number): void {
+function bodyOverlap(a: Pick<SimState, 'x' | 'y'>, b: Pick<SimState, 'x' | 'y'>, totalWidth: number): number {
+  if (Math.abs(a.y - b.y) >= 90) return 0;
+  return Math.max(0, totalWidth * 0.42 - Math.abs(a.x - b.x));
+}
+
+function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: number, freeFacing: boolean): void {
   sim.stateTime += dt;
   sim.dodgeCooldown = Math.max(0, sim.dodgeCooldown - dt);
   sim.invuln = Math.max(0, sim.invuln - dt);
@@ -172,16 +199,28 @@ function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: 
   }
 
   if (sim.state === 'HIT') {
-    sim.hitstun = Math.max(0, sim.hitstun - dt);
-    sim.vx = approach(sim.vx, 0, ARENA.friction * 0.35 * dt);
+    const previousStun = sim.hitstun;
+    sim.hitstun = Math.max(0, previousStun - dt);
+    const strongKnockback = sim.knockbackRemaining !== 0;
+    if (strongKnockback) {
+      // 逐步衰减剩余位移，最后一帧补足距离。场地边缘仍会截断击退。
+      const fractionLeft = sim.hitstun / previousStun;
+      const distance = sim.knockbackRemaining * (1 - fractionLeft ** 2);
+      sim.knockbackRemaining -= distance;
+      sim.vx = distance / dt;
+    } else {
+      sim.vx = approach(sim.vx, 0, ARENA.friction * 0.35 * dt);
+    }
     integrate(sim, dt);
     sim.x = clampX(sim.x, sim);
-    if (sim.hitstun <= 0) setNeutral(sim);
+    if (sim.hitstun <= 0) {
+      if (strongKnockback) sim.vx = 0;
+      setNeutral(sim);
+    }
     return;
   }
 
   if (sim.state === 'DODGE') {
-    sim.vx = sim.facing * stats.dodgeSpeed;
     integrate(sim, dt);
     sim.x = clampX(sim.x, sim);
     if (sim.stateTime >= stats.dodgeDuration) setNeutral(sim);
@@ -189,7 +228,7 @@ function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: 
   }
 
   if (sim.state === 'LIGHT' || sim.state === 'HEAVY') {
-    updateAttack(sim, input, stats);
+    updateAttack(sim, input, stats, freeFacing);
     if (sim.state === 'LIGHT' || sim.state === 'HEAVY') {
       sim.vx = approach(sim.vx, 0, ARENA.friction * 1.6 * dt);
       integrate(sim, dt);
@@ -211,20 +250,24 @@ function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: 
   }
 
   // 中立状态：按优先级响应动作
+  const dir = movementDirection(input);
   if (input.dodge && sim.grounded && sim.dodgeCooldown <= 0) {
-    startDodge(sim, input, stats);
+    if (freeFacing && dir !== 0) sim.facing = dir;
+    startDodge(sim, dir || sim.facing, stats);
     integrate(sim, dt);
     sim.x = clampX(sim.x, sim);
     return;
   }
   if (input.light && sim.grounded) {
-    startLightStage(sim, input, 1);
+    if (freeFacing && dir !== 0) sim.facing = dir;
+    startLightStage(sim, 1);
     integrate(sim, dt);
     sim.x = clampX(sim.x, sim);
     return;
   }
   if (input.heavy && sim.grounded) {
-    startHeavy(sim, input);
+    if (freeFacing && dir !== 0) sim.facing = dir;
+    startHeavy(sim);
     integrate(sim, dt);
     sim.x = clampX(sim.x, sim);
     return;
@@ -242,11 +285,10 @@ function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: 
     return;
   }
 
-  const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
   const targetVx = dir * stats.moveSpeed;
   const rate = dir !== 0 ? ARENA.accel : ARENA.friction;
   sim.vx = approach(sim.vx, targetVx, rate * dt);
-  if (dir !== 0) sim.facing = dir as 1 | -1;
+  if (freeFacing && dir !== 0) sim.facing = dir;
 
   if (input.jump && sim.grounded) {
     sim.vy = stats.jumpVelocity;
@@ -285,13 +327,17 @@ function clampX(x: number, sim: SimState): number {
   return x;
 }
 
-function faceFromInput(sim: SimState, input: PlayerInput): void {
-  const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-  if (dir !== 0) sim.facing = dir as 1 | -1;
+function movementDirection(input: PlayerInput): -1 | 0 | 1 {
+  if (input.right === input.left) return 0;
+  return input.right ? 1 : -1;
 }
 
-function startLightStage(sim: SimState, input: PlayerInput, stage: 1 | 2 | 3): void {
-  faceFromInput(sim, input);
+function faceOpponent(sim: SimState, opponentX?: number): void {
+  if (opponentX === undefined || opponentX === sim.x || sim.state === 'DEAD') return;
+  sim.facing = opponentX > sim.x ? 1 : -1;
+}
+
+function startLightStage(sim: SimState, stage: 1 | 2 | 3): void {
   sim.state = 'LIGHT';
   sim.stateTime = 0;
   sim.attackKind = 'LIGHT';
@@ -303,8 +349,7 @@ function startLightStage(sim: SimState, input: PlayerInput, stage: 1 | 2 | 3): v
   sim.vx *= 0.2;
 }
 
-function startHeavy(sim: SimState, input: PlayerInput): void {
-  faceFromInput(sim, input);
+function startHeavy(sim: SimState): void {
   sim.state = 'HEAVY';
   sim.stateTime = 0;
   sim.attackKind = 'HEAVY';
@@ -316,12 +361,10 @@ function startHeavy(sim: SimState, input: PlayerInput): void {
   sim.vx *= 0.2;
 }
 
-function startDodge(sim: SimState, input: PlayerInput, stats: FighterStats): void {
-  const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-  if (dir !== 0) sim.facing = dir as 1 | -1;
+function startDodge(sim: SimState, dir: 1 | -1, stats: FighterStats): void {
   sim.state = 'DODGE';
   sim.stateTime = 0;
-  sim.vx = sim.facing * stats.dodgeSpeed;
+  sim.vx = dir * stats.dodgeSpeed;
   sim.invuln = Math.max(COMBAT.dodgeInvuln, stats.dodgeDuration * 0.8);
   sim.dodgeCooldown = stats.dodgeCooldown;
   sim.attackKind = null;
@@ -332,12 +375,14 @@ function startDodge(sim: SimState, input: PlayerInput, stats: FighterStats): voi
   sim.blockTime = 0;
 }
 
-function updateAttack(sim: SimState, input: PlayerInput, stats: FighterStats): void {
+function updateAttack(sim: SimState, input: PlayerInput, stats: FighterStats, freeFacing: boolean): void {
   const cfg = sim.attackKind === 'LIGHT' ? stats.light : stats.heavy;
 
   // 轻攻击在收招阶段可以衔接下一段
   if (sim.attackKind === 'LIGHT' && sim.attackPhase === 'RECOVERY' && input.light && sim.attackStage < 3) {
-    startLightStage(sim, input, (sim.attackStage + 1) as 2 | 3);
+    const dir = movementDirection(input);
+    if (freeFacing && dir !== 0) sim.facing = dir;
+    startLightStage(sim, sim.attackStage === 1 ? 2 : 3);
     return;
   }
 
@@ -424,7 +469,9 @@ function collectHit(
 
   let damage = cfg.damage;
   let knockback = cfg.knockback;
-  if (attacker.attackKind === 'LIGHT' && attacker.attackStage === 3) {
+  const finisher = attacker.attackKind === 'LIGHT' && attacker.attackStage === 3;
+  const heavy = attacker.attackKind === 'HEAVY';
+  if (finisher) {
     damage *= COMBAT.comboStage3DamageMul;
     knockback *= COMBAT.comboStage3KnockbackMul;
   }
@@ -440,8 +487,9 @@ function collectHit(
     defenderSlot,
     damage: Math.max(1, Math.round(damage)),
     knockback,
+    knockbackDistance: !blocked && (heavy || finisher) ? defenderStats.bodyWidth * COMBAT.strongKnockbackBodyWidths : 0,
     blocked,
-    heavy: attacker.attackKind === 'HEAVY',
+    heavy,
     attackerDir,
     impactX: defender.x,
     impactY: hurtbox.y + hurtbox.h * 0.45,
@@ -465,16 +513,20 @@ function applyHit(sims: [SimState, SimState], hit: PendingHit, events: HitEvent[
   defender.comboWindow = 0;
   defender.blockTime = 0;
   defender.hitstun = hit.blocked ? COMBAT.blockStun : hit.heavy ? COMBAT.hitstunHeavy : COMBAT.hitstunLight;
-  defender.vx = hitsDummy ? 0 : -hit.attackerDir * hit.knockback;
+  defender.knockbackRemaining = -hit.attackerDir * hit.knockbackDistance;
+  defender.vx = hitsDummy || hit.knockbackDistance > 0 ? 0 : -hit.attackerDir * hit.knockback;
 
-  if (!hitsDummy && !hit.blocked && hit.heavy) {
+  if (!hit.blocked && hit.heavy) {
     defender.vy = COMBAT.knockbackUpHeavy;
     defender.grounded = false;
   }
 
   if (defender.hp <= 0) {
+    // KO 结束战斗模拟，直接结算剩余的水平击退。
+    defender.x = clampX(defender.x + defender.knockbackRemaining, defender);
     defender.state = 'DEAD';
     defender.hitstun = 0;
+    defender.knockbackRemaining = 0;
     defender.vx = 0;
   }
 

@@ -40,6 +40,8 @@ export default class TrainingScene extends Phaser.Scene {
   private inputTexts = new Map<Action, Phaser.GameObjects.Text>();
   private stateText!: Phaser.GameObjects.Text;
   private rigs!: [FighterRig, FighterRig];
+  private dummyMarker!: Phaser.GameObjects.Ellipse;
+  private dummyLabel!: Phaser.GameObjects.Text;
   private arena!: ReturnType<typeof buildNeonCoreArena>;
 
   constructor() {
@@ -67,9 +69,9 @@ export default class TrainingScene extends Phaser.Scene {
       new FighterRig(this, fighter, PLAYER_X, ARENA.groundY, 10),
       new FighterRig(this, DUMMY_FIGHTER, DUMMY_X, ARENA.groundY, 10),
     ];
-    this.add.ellipse(DUMMY_X, ARENA.groundY + 2, 82, 14, ART.rewardGold, 0.15)
+    this.dummyMarker = this.add.ellipse(DUMMY_X, ARENA.groundY + 2, 82, 14, ART.rewardGold, 0.15)
       .setStrokeStyle(1, ART.rewardGold, 0.65).setDepth(9);
-    this.add.text(DUMMY_X, ARENA.groundY - 151, '训练假人  ∞', {
+    this.dummyLabel = this.add.text(DUMMY_X, ARENA.groundY - 151, '训练假人  ∞', {
       ...textStyle(15, '#f5c451', true),
       backgroundColor: '#111a26',
       padding: { x: 10, y: 5 },
@@ -113,6 +115,8 @@ export default class TrainingScene extends Phaser.Scene {
         invulnerable: sim.invuln > 0,
       });
     });
+    this.dummyMarker.setX(this.sims[1].x);
+    this.dummyLabel.setX(this.sims[1].x);
     this.arena.update(time);
     this.fx.update(Math.min(delta / 1000, 0.05));
     for (const [action, text] of this.inputTexts) {

@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { ARENA, ROUND_TIME, type FighterKind } from '@shared/balance';
+import { ARENA, FIGHTER_STATS, ROUND_TIME, type FighterKind } from '@shared/balance';
 import { ART } from '@/config/art.config';
 import { statsForRuleset } from '@shared/progression';
 import type { GamePhase, HitInfo, PlayerSnapshot, Snapshot } from '@shared/protocol';
@@ -201,6 +201,7 @@ export default class NeonClashScene extends Phaser.Scene {
     this.elapsed += dt;
 
     const me = snapshot.players.find((p) => p.id === network.playerId);
+    const opponent = snapshot.players.find((p) => p.id !== network.playerId);
     const fighting = snapshot.phase === 'COMBAT' || snapshot.phase === 'COUNTDOWN';
 
     if (me) {
@@ -210,10 +211,6 @@ export default class NeonClashScene extends Phaser.Scene {
         if (!this.localSim || Math.hypot(this.localSim.x - me.x, this.localSim.y - me.y) > 160) {
           this.localSim = createSim(me.x, me.y, myStats);
         }
-        const input = this.inputManager.sample();
-        stepSim(this.localSim, input, myStats, dt);
-        network.sendInput(input);
-
         const dx = this.localSim.x - me.x;
         const dy = this.localSim.y - me.y;
         if (Math.abs(dx) > 70 || Math.abs(dy) > 110) {
@@ -223,6 +220,11 @@ export default class NeonClashScene extends Phaser.Scene {
           this.localSim.vy = me.vy;
           this.localSim.grounded = me.grounded;
         }
+        const input = this.inputManager.sample();
+        stepSim(this.localSim, input, myStats, dt, opponent && {
+          x: opponent.x, y: opponent.y, bodyWidth: FIGHTER_STATS[opponent.fighter].bodyWidth,
+        });
+        network.sendInput(input);
         this.renderPlayer(me, this.localSim.x, this.localSim.y, this.localSim.vx, this.localSim.vy, this.localSim.facing, dt, time);
       } else {
         this.localSim = null;

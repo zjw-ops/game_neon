@@ -57,9 +57,6 @@ export const ZONES: CrystalHuntZone[] = [
 /** 跳区解锁提示提前多少秒开始闪烁 */
 export const SKIP_HINT_LEAD_SEC = 15;
 
-/** 跳过键（探索阶段单独一套，不与战斗键冲突） */
-export const SKIP_KEY = 'TAB';
-
 /** 探索阶段评分表（与 README 3.5 对应） */
 export const EXPLORE_SCORE = {
   normalCrystal: 100,

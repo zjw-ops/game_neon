@@ -12,6 +12,7 @@ import {
 } from '../shared/balance';
 import {
   EMPTY_INPUT,
+  MAX_LIGHT_PRESSES,
   PROTOCOL_VERSION,
   type ClientMessage,
   type CombatState,
@@ -96,14 +97,16 @@ function sanitizeCount(value: unknown, max: number): number {
   return Math.min(max, Math.floor(value));
 }
 
-/** 客户端消息运行时校验：缺字段或非布尔输入一律视为未按下。 */
+/** 客户端消息运行时校验。将缺失的轻击次数兼容为旧版的布尔输入。 */
 function sanitizeInput(raw: unknown): PlayerInput {
   const source = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const lightPresses = Math.max(Number(source.light === true), sanitizeCount(source.lightPresses, MAX_LIGHT_PRESSES));
   return {
     left: source.left === true,
     right: source.right === true,
     jump: source.jump === true,
-    light: source.light === true,
+    light: lightPresses > 0,
+    lightPresses,
     heavy: source.heavy === true,
     dodge: source.dodge === true,
     block: source.block === true,
@@ -241,9 +244,13 @@ export class Room {
   handleMessage(player: RoomPlayer, msg: ClientMessage): void {
     switch (msg.t) {
       case 'input': {
-        player.input = sanitizeInput(msg.input);
-        player.lastInputAt = Date.now();
-        // 边沿信号只允许消费一次
+        const input = sanitizeInput(msg.input);
+        const now = Date.now();
+        const pending = now - player.lastInputAt <= INPUT_TIMEOUT_MS ? player.input.lightPresses ?? 0 : 0;
+        const lightPresses = Math.min(MAX_LIGHT_PRESSES, pending + (input.lightPresses ?? 0));
+        // 同一模拟步可能收到多个包，后到的松键包不能覆盖未消费的轻击。
+        player.input = { ...input, light: lightPresses > 0, lightPresses };
+        player.lastInputAt = now;
         break;
       }
       case 'select': {
@@ -496,7 +503,7 @@ export class Room {
 
     // 消费边沿信号，防止过期重放
     for (const p of this.players) {
-      p.input = { ...p.input, jump: false, light: false, heavy: false, dodge: false };
+      p.input = { ...p.input, jump: false, light: false, lightPresses: 0, heavy: false, dodge: false };
     }
   }
 

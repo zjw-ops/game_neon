@@ -17,3 +17,80 @@ body {
 canvas {
   display: block;
 }
+
+.key-settings {
+  box-sizing: border-box;
+  width: min(520px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  color: #f4f7ff;
+  background: #101b29;
+  border: 1px solid #45657d;
+  border-left: 3px solid #00d9ff;
+  padding: clamp(16px, 4vw, 28px);
+}
+
+.key-settings::backdrop {
+  background: rgb(5 8 16 / 78%);
+}
+
+.key-settings h2 {
+  margin: 0 0 8px;
+}
+
+.key-settings p {
+  margin: 0 0 16px;
+  color: #c6d2df;
+  font-size: 14px;
+}
+
+.key-settings-row {
+  display: grid;
+  grid-template-columns: minmax(70px, 1.5fr) repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px solid #26384c;
+}
+
+.key-settings button {
+  min-height: 32px;
+  color: inherit;
+  background: #1a2a3b;
+  border: 1px solid #45657d;
+  font: inherit;
+  cursor: pointer;
+}
+
+.key-settings button:hover,
+.key-settings button:focus-visible,
+.key-settings button[aria-pressed='true'] {
+  border-color: #00d9ff;
+  color: #79ebff;
+}
+
+.key-settings button:focus-visible {
+  outline: 2px solid #00d9ff;
+  outline-offset: 1px;
+}
+
+.key-settings .key-settings-status {
+  min-height: 2.5em;
+  margin: 12px 0 0;
+  color: #79ebff;
+}
+
+.key-settings footer {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.key-settings footer button {
+  padding: 4px 12px;
+}
+
+.key-settings [data-command='save'] {
+  background: #104052;
+  border-color: #00d9ff;
+}

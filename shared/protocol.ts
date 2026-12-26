@@ -7,6 +7,7 @@ import type { FighterKind } from './balance';
 import type { RuleSet, UpgradeLevels } from './progression';
 
 export const PROTOCOL_VERSION = 3;
+export const MAX_LIGHT_PRESSES = 3;
 
 /**
  * 单个 tick 的输入。
@@ -18,6 +19,8 @@ export interface PlayerInput {
   right: boolean;
   jump: boolean;
   light: boolean;
+  /** 同一模拟步收到的轻击按下次数。旧客户端的 light=true 表示一次。 */
+  lightPresses?: number;
   heavy: boolean;
   dodge: boolean;
   block: boolean;

@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { keyLabel, loadBindings } from '@/config/controls.config';
 import { COMBAT } from '@shared/balance';
 import { statsForRuleset } from '@shared/progression';
 import type { HitInfo, MatchResult, MatchResultPlayer, Snapshot } from '@shared/protocol';
@@ -150,9 +151,11 @@ export class CombatHUD {
       .setOrigin(0.5)
       .setAlpha(0);
 
+    const { left, right, jump, light, heavy, dodge, block } = loadBindings();
+    const controlsHint = `${keyLabel(left[0])} / ${keyLabel(right[0])} 移动    ${keyLabel(jump[0])} 跳跃    ${keyLabel(light[0])} 轻攻击    ${keyLabel(heavy[0])} 重攻击    ${keyLabel(dodge[0])} 闪避    ${keyLabel(block[0])} 格挡`;
     this.controlsRoot = createPanel(scene, { x: width / 2 - 280, y: height - 44, w: 560, h: 30, cut: 8, alpha: 0.82 });
     this.controlsText = scene.add
-      .text(280, 15, 'A / D 移动    W 跳跃    F 轻攻击    G 重攻击    S 闪避    R 格挡', textStyle(12, '#AEBBCB'))
+      .text(280, 15, controlsHint, textStyle(12, '#AEBBCB'))
       .setOrigin(0.5);
     this.controlsRoot.add(this.controlsText);
 

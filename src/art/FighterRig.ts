@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
-import { FIGHTER_STATS, type FighterKind } from '@shared/balance';
+import { COMBAT, FIGHTER_STATS, type FighterKind } from '@shared/balance';
+import { guardShieldOf } from '@shared/guard';
 import type { AttackSnapshot, CombatState } from '@shared/protocol';
 import { ART } from '@/config/art.config';
 
@@ -21,15 +22,17 @@ export interface RigFrame {
   /** 本地演示可覆盖当前攻击阶段时长，单位为秒。 */
   attackPhaseDuration?: number;
   invulnerable: boolean;
+  /** 训练假人的持续防御不受格挡时限约束。 */
+  unlimitedGuard?: boolean;
   alpha?: number;
   scale?: number;
 }
 
 const SHELL = {
   VOLT: { scale: 1, thigh: 25, shin: 24, arm: 20, fore: 19, hip: -46, shoulders: 20, blade: 85,
-    ink: 0x111b29, dark: 0x2c435b, mid: 0x627f99, face: 0xc4d7e5, rim: 0xe9faff, signal: ART.voltCyan, energy: ART.voltBlue },
+    ink: 0x081520, dark: 0x153a4a, mid: 0x448092, face: 0xd7f1ee, rim: 0xf2fffe, signal: ART.voltCyan, energy: 0x109df2 },
   TITAN: { scale: 1.06, thigh: 28, shin: 25, arm: 24, fore: 22, hip: -49, shoulders: 30, blade: 109,
-    ink: 0x181626, dark: 0x413954, mid: 0x716986, face: 0xada8c0, rim: 0xeae2fa, signal: 0xc0a1ff, energy: ART.titanPurple },
+    ink: 0x190e22, dark: 0x432748, mid: 0x80506c, face: 0xc49c84, rim: 0xffe1ac, signal: 0xe7a5ff, energy: 0xaf4bf5 },
 };
 
 type Shell = Record<keyof typeof SHELL.VOLT, number>;
@@ -49,6 +52,8 @@ const smooth = (t: number) => t * t * (3 - 2 * t);
 const out = (t: number) => 1 - (1 - t) ** 3;
 const progress = (time: number, duration: number) => clamp(time / duration, 0, 1);
 const TAU = Math.PI * 2;
+const GUARD_FADE_SECONDS = 0.28;
+const GUARD_SEGMENTS = 24;
 
 function fill(g: Phaser.GameObjects.Graphics, color: number, points: Plate): void {
   g.fillStyle(color);
@@ -103,10 +108,14 @@ export default class FighterRig {
   private body!: Node;
   private torso!: Node;
   private helmet!: Node;
+  private thrusters: { nozzle: Node; plume: Phaser.GameObjects.Graphics }[] = [];
+  private dodgeDirection: 1 | -1 = 1;
+  private wasDodging = false;
   private frontLeg!: Leg;
   private rearLeg!: Leg;
   private frontArm!: Arm;
   private rearArm!: Arm;
+  private guardEmitter: Point | null = null;
   private weapon!: Node;
   private bladeGlow!: Phaser.GameObjects.Graphics;
   private shadow!: Phaser.GameObjects.Graphics;
@@ -169,8 +178,10 @@ export default class FighterRig {
     this.root.add([this.shadow, this.body]);
     this.rearLeg = this.buildLeg(true);
     this.rearArm = this.buildArm(true);
+    this.guardEmitter = null;
     this.frontLeg = this.buildLeg(false);
     this.torso = this.part(this.body, (g) => this.drawTorso(g));
+    this.buildThrusters();
     this.helmet = this.part(this.torso, (g) => this.drawHelmet(g)).setPosition(this.heavy ? 4 : 3, this.heavy ? -40 : -37);
     this.frontArm = this.buildArm(false);
     this.weapon = this.part(this.frontArm.hand, (g) => this.drawWeapon(g));
@@ -181,6 +192,61 @@ export default class FighterRig {
     this.place(this.stand(0));
   }
 
+  private buildThrusters(): void {
+    const c = this.shell;
+    const rack = this.part(this.torso, (g) => {
+      if (this.heavy) {
+        panel(g,c,[[-43,-38],[-36,-46],[-22,-41],[-17,-22],[-27,-8],[-43,-13]],
+          [[-43,-38],[-36,-46],[-22,-41],[-25,-32],[-39,-30]], [[-39,-30],[-25,-32],[-17,-22],[-27,-8],[-39,-16]]);
+        for (let y = -29; y <= -19; y += 5) line(g,c.ink,3,[-39,y],[-29,y-2]);
+        line(g,c.rim,2,[-38,-41],[-28,-40]);
+      } else {
+        panel(g,c,[[-19,-39],[-42,-50],[-44,-45],[-35,-21],[-27,-16],[-18,-24]],
+          [[-19,-39],[-42,-50],[-41,-43],[-24,-31]], [[-41,-43],[-24,-31],[-18,-24],[-27,-16],[-35,-21]]);
+        line(g,c.signal,2,[-40,-44],[-27,-36]);
+      }
+    });
+    this.torso.sendToBack(rack);
+    const mounts: Point[] = this.heavy ? [[-40,-27],[-31,-11]] : [[-35,-30],[-25,-17]];
+    this.thrusters = mounts.map(([x,y]) => {
+      const nozzle = this.part(rack,(g)=>{
+        const w = this.heavy ? 8 : 5;
+        panel(g,c,[[-w,-8],[w,-8],[w+2,5],[-w-2,5]], [[-w,-8],[w,-8],[w,0],[-w,0]], [[-w,0],[w,0],[w+2,5],[-w-2,5]]);
+        g.fillStyle(c.ink).fillEllipse(0,5,w*2+3,6);
+        g.fillStyle(c.signal,0.8).fillEllipse(0,5,w*1.5,3);
+      }).setPosition(x,y);
+      const plume = this.scene.add.graphics().setBlendMode(Phaser.BlendModes.ADD);
+      nozzle.addAt(plume,0);
+      return {nozzle,plume};
+    });
+  }
+
+  private updateThrusters(time: number, f: RigFrame, pose: Pose): void {
+    const config = FIGHTER_STATS[f.fighter];
+    const dodging = f.state === 'DODGE';
+    const dodgeTime = progress(f.stateTime,config.dodgeDuration);
+    const boost = dodging ? (1 - dodgeTime ** 2) * (f.vx === 0 ? 0.28 : 1)
+      : f.state === 'JUMP' && !f.grounded && f.vy < 0 ? clamp(f.vy / config.jumpVelocity,0,1) : 0;
+    const exhaustAngle = dodging ? Math.atan2(this.dodgeDirection * f.facing, boost < 0.5 ? 0.55 : 0.22) : 0;
+    this.thrusters.forEach(({nozzle,plume},index)=>{
+      nozzle.rotation = exhaustAngle - pose.lean;
+      plume.clear();
+      if (boost <= 0) return;
+      const pulse = 0.92 + 0.08 * Math.sin(time * 0.065 + index * 2.4);
+      const reach = (dodging ? 71 : 44) * (this.heavy ? 1.14 : 1) * boost * pulse;
+      const width = (this.heavy ? 10 : 6) * (0.5 + boost * 0.5);
+      const opacity = (f.alpha ?? 1) * boost;
+      plume.fillStyle(this.shell.energy,opacity * 0.36);
+      plume.fillTriangle(-width,5,width,5,0,reach+6);
+      plume.fillStyle(this.shell.signal,opacity * 0.87);
+      plume.fillTriangle(-width*0.62,5,width*0.62,5,0,reach*0.76+6);
+      plume.fillStyle(this.shell.rim,opacity);
+      plume.fillTriangle(-width*0.34,5,width*0.34,5,0,reach*0.42+5);
+      plume.fillStyle(this.shell.signal,opacity * 0.65);
+      plume.fillEllipse(index === 0 ? -width*0.58 : width*0.58,reach*0.78+6,3,6);
+    });
+  }
+
   private drawTorso(g: Phaser.GameObjects.Graphics): void {
     const c = this.shell;
     if (this.heavy) {
@@ -189,7 +255,9 @@ export default class FighterRig {
       panel(g,c,[[-17,-34],[-10,-42],[11,-42],[21,-34],[23,-25],[14,-15],[-10,-14],[-18,-22]], [[-17,-34],[-10,-42],[11,-42],[21,-34],[16,-29],[-7,-29]], [[-7,-29],[16,-29],[21,-34],[23,-25],[14,-15],[7,-18]]);
       fill(g,c.ink,[[-8,-28],[8,-30],[17,-26],[10,-20],[-3,-20]]);
       line(g,c.signal,2.2,[-3,-25],[11,-26]);
-      line(g,c.rim,1,[-11,-39],[9,-40]);
+      line(g,c.rim,2,[-11,-39],[9,-40]);
+      fill(g,c.ink,[[13,-38],[20,-33],[24,-26],[18,-18],[13,-20],[17,-27]]);
+      for (let x=-11;x<=3;x+=5) line(g,c.rim,1.4,[x,-18],[x+2,-15]);
       panel(g,c,[[-17,-10],[17,-10],[18,3],[9,9],[-12,8],[-18,3]], [[-17,-10],[17,-10],[11,-5],[-13,-5]], [[-13,-5],[11,-5],[9,7],[-12,7]]);
     } else {
       fill(g,c.ink,[[-14,-34],[-5,-39],[9,-38],[16,-30],[16,-20],[9,-10],[9,3],[-10,5],[-14,-11],[-19,-18],[-22,-30]]);
@@ -197,7 +265,9 @@ export default class FighterRig {
       panel(g,c,[[-13,-30],[-5,-38],[9,-37],[16,-28],[13,-19],[5,-14],[-8,-17]], [[-13,-30],[-5,-38],[9,-37],[15,-29],[3,-25],[-7,-25]], [[-7,-25],[3,-25],[15,-29],[13,-19],[5,-14],[-4,-18]]);
       line(g,c.signal,2,[-8,-21],[3,-19]);
       line(g,c.signal,2,[3,-19],[11,-23]);
-      line(g,c.rim,1,[-5,-35],[8,-35]);
+      line(g,c.rim,1.6,[-5,-35],[8,-35]);
+      fill(g,c.signal,[[-13,-29],[-4,-32],[-9,-26],[-14,-24]]);
+      fill(g,c.ink,[[4,-30],[13,-29],[9,-23],[3,-25]]);
       panel(g,c,[[-11,-7],[10,-8],[12,0],[5,6],[-9,5],[-13,1]], [[-11,-7],[10,-8],[7,-4],[-9,-2]], [[-9,-2],[7,-4],[5,4],[-8,4]]);
     }
     line(g,c.mid,1.4,[-7,-12],[7,-12]);
@@ -210,8 +280,10 @@ export default class FighterRig {
       fill(g,c.ink,[[-5,-16],[16,-16],[18,-9],[9,-6],[-2,-8]]);
       fill(g,c.signal,[[-3,-14],[16,-14],[15,-11],[9,-9],[-1,-10]]);
       line(g,c.rim,1,[2,-13],[14,-13]);
-      fill(g,c.dark,[[-16,-19],[-20,-29],[-11,-25],[-8,-20]]);
-      line(g,c.face,1.5,[-19,-27],[-12,-23]);
+      fill(g,c.dark,[[-18,-19],[-19,-25],[-11,-31],[9,-30],[16,-24],[13,-19]]);
+      fill(g,c.face,[[-18,-22],[-11,-31],[9,-30],[16,-24],[6,-24],[-10,-26]]);
+      line(g,c.rim,1.5,[-9,-28],[9,-27]);
+      fill(g,c.ink,[[2,-9],[13,-8],[15,-4],[10,2],[2,3],[-2,-2]]);
       line(g,c.dark,2,[6,-5],[12,-5]);
     } else {
       panel(g,c,[[-13,-5],[-16,-16],[-12,-22],[-17,-27],[-5,-26],[6,-24],[13,-20],[17,-14],[12,-8],[8,-2],[-1,1]], [[-15,-25],[-5,-26],[6,-24],[13,-20],[15,-16],[1,-17],[-9,-16]], [[-9,-16],[1,-17],[16,-15],[12,-8],[8,-2],[-1,1],[-7,-5]]);
@@ -219,6 +291,9 @@ export default class FighterRig {
       fill(g,c.signal,[[-5,-14],[2,-15],[16,-15],[13,-12],[2,-11],[-3,-12]]);
       line(g,c.rim,1,[3,-14],[14,-14]);
       line(g,c.rim,1,[-7,-24],[5,-22]);
+      fill(g,c.dark,[[-16,-16],[-21,-29],[-11,-25],[-5,-17],[-8,-11]]);
+      line(g,c.signal,1.5,[-18,-25],[-10,-17]);
+      fill(g,c.face,[[3,-8],[12,-9],[8,-2],[0,2],[-4,-2]]);
     }
   }
 
@@ -364,17 +439,20 @@ export default class FighterRig {
           rear:-1.03,rearLower:-1.67 },k);
       }
       case 'BLOCK':
-        return mix(base,{ ...base,x:-6,y:h+6,lean:-0.08,head:0.08,fx:16,bx:-22,upper:-1.19,lower:-2.37,
-          sword:-1.23,rear:-0.80,rearLower:-1.92 },out(progress(f.stateTime + 0.02,0.11)));
+        return mix(base,{ ...base,x:-6,y:h+6,lean:-0.16,head:0.13,fx:21,bx:-25,
+          upper:-0.93,lower:-0.46,sword:heavy ? -1.34 : -1.22,rear:-0.44,rearLower:-0.86 },
+        out(progress(f.stateTime + 0.035,0.105)));
       case 'DODGE': {
         const t = progress(f.stateTime, FIGHTER_STATS[f.fighter].dodgeDuration);
-        const dir = f.vx * f.facing < 0 ? -1 : 1;
-        const tuck = { ...base,x:8*dir,y:h+16,lean:0.66*dir,head:-0.36*dir,fx:23,fy:-7,bx:-22,by:-14,
-          upper:0.46,lower:-0.51,sword:-3.40,rear:-0.43,rearLower:-1.36 };
-        const roll = { ...tuck,x:5*dir,y:h+20,lean:0.84*dir,fx:11,fy:-11,bx:-27,by:-7,sword:-3.53 };
-        if (t < 0.24) return mix(base,tuck,out(t / 0.24));
-        if (t < 0.62) return mix(tuck,roll,smooth((t - 0.24) / 0.38));
-        return mix(roll,base,smooth((t - 0.62) / 0.38));
+        const dir = this.dodgeDirection * f.facing;
+        const boost = { ...base,x:13*dir,y:h+14,lean:(heavy ? 0.49 : 0.72)*dir,head:-0.30*dir,
+          fx:13*dir,fy:-12,bx:-21*dir,by:-15,toe:0.18*dir,upper:0.44,lower:-0.40,sword:-2.85,
+          rear:-0.46,rearLower:-1.15 };
+        const brake = { ...boost,x:-4*dir,y:h+17,lean:-0.20*dir,head:0.10*dir,
+          fx:25*dir,fy:-6,bx:-19*dir,by:-7,toe:0,sword:-2.42 };
+        if (t < 0.52) return boost;
+        if (t < 0.82) return mix(boost,brake,smooth((t - 0.52) / 0.30));
+        return mix(brake,base,smooth((t - 0.82) / 0.18));
       }
       default: break;
     }
@@ -469,6 +547,10 @@ export default class FighterRig {
     this.root.setPosition(f.x,f.y).setScale(f.facing*scale,scale);
     const dt = clamp(dtMs,0,50) / 1000;
     this.defeatedAt = f.state === 'DEAD' ? this.defeatedAt ?? time : null;
+    if (f.state === 'DODGE' && (!this.wasDodging || f.vx !== 0)) {
+      this.dodgeDirection = f.vx === 0 ? f.facing : f.vx < 0 ? -1 : 1;
+    }
+    this.wasDodging = f.state === 'DODGE';
     const pose = this.action(time,f,this.locomotion(time,dt,f));
     if (f.grounded) {
       // 跨步超出腿长时先压低重心，而不是让支撑脚被拉离地面。
@@ -478,6 +560,10 @@ export default class FighterRig {
       if (pose.by >= -6) pose.y = Math.max(pose.y, limit(pose.bx,pose.by,pose.x-5));
     }
     const hand = this.place(pose);
+    const guarding = f.state === 'BLOCK' && f.grounded;
+    const [emitterX, emitterY] = rotate(this.heavy ? 31 : 27, 0, pose.sword);
+    this.guardEmitter = guarding ? [hand[0] + emitterX, hand[1] + emitterY] : null;
+    this.updateThrusters(time,f,pose);
     const opacity = f.alpha ?? 1;
     this.body.setAlpha(opacity * (f.state === 'DEAD' ? 0.8 : f.invulnerable ? 0.74 + 0.16 * Math.sin(time * 0.045) : 1));
     this.shadow.setAlpha(f.grounded ? opacity : 0).setX(pose.x * 0.35);
@@ -488,7 +574,7 @@ export default class FighterRig {
     };
     this.anchor = bladePoint(0);
     this.updateTrail(time,f,bladePoint(this.heavy?19:14),bladePoint(this.shell.blade));
-    this.updateGuard(time,f,scale);
+    this.updateGuard(f,scale);
   }
 
   private updateTrail(time: number, f: RigFrame, base: Point, tip: Point): void {
@@ -513,18 +599,38 @@ export default class FighterRig {
     }
   }
 
-  private updateGuard(time: number, f: RigFrame, scale: number): void {
+  get guardColor(): number { return this.shell.signal; }
+
+  private updateGuard(f: RigFrame, scale: number): void {
     const g = this.guard;
     g.clear();
-    if (f.state !== 'BLOCK' || !f.grounded) return;
-    const x = f.x + f.facing * 32 * scale;
-    const y = f.y - 62 * scale;
-    const size = (this.heavy ? 38 : 33) * scale;
-    const intensity = 0.54 + 0.15 * Math.sin(time * 0.02);
-    g.lineStyle(2 * scale,this.shell.signal,intensity);
-    g.beginPath().moveTo(x-f.facing*11*scale,y-size).lineTo(x+f.facing*10*scale,y-size*0.67)
-      .lineTo(x+f.facing*15*scale,y+size*0.13).lineTo(x+f.facing*7*scale,y+size*0.73)
-      .lineTo(x-f.facing*11*scale,y+size).strokePath();
+    if (!this.guardEmitter) return;
+    const remaining = f.unlimitedGuard ? COMBAT.blockMaxHold : COMBAT.blockMaxHold - f.stateTime;
+    if (remaining <= 0) return;
+
+    const fade = clamp(remaining / GUARD_FADE_SECONDS, 0, 1);
+    const flicker = fade < 1 ? 1 - (1 - fade) * (0.5 + 0.5 * Math.sin(remaining * TAU * 16)) * 0.86 : 1;
+    const alpha = fade * flicker * (f.alpha ?? 1);
+    const { x, y, radiusX, radiusY } = guardShieldOf(
+      f.x, f.y, f.facing, f.stateTime, FIGHTER_STATS[f.fighter], f.scale ?? 1,
+    );
+    const emitterX = f.x + this.guardEmitter[0] * scale * f.facing;
+    const emitterY = f.y + this.guardEmitter[1] * scale;
+    const arc: Phaser.Math.Vector2[] = [];
+    for (let i = 0; i <= GUARD_SEGMENTS; i++) {
+      const angle = (i / GUARD_SEGMENTS - 0.5) * Math.PI;
+      arc.push(new Phaser.Math.Vector2(
+        x + Math.cos(angle) * radiusX * f.facing, y + Math.sin(angle) * radiusY,
+      ));
+    }
+    g.fillStyle(this.shell.energy, 0.20 * alpha).fillPoints(arc, true);
+    g.lineStyle(9 * scale, this.shell.energy, 0.19 * alpha).strokePoints(arc);
+    g.lineStyle(3.2 * scale, this.shell.signal, 0.86 * alpha).strokePoints(arc);
+    g.lineStyle(1.2 * scale, this.shell.rim, 0.94 * alpha).strokePoints(arc.slice(2, -2));
+    g.lineStyle(1.1 * scale, this.shell.signal, 0.38 * alpha);
+    g.lineBetween(x, arc[2].y, x, arc[arc.length - 3].y);
+    g.lineBetween(emitterX, emitterY, arc[GUARD_SEGMENTS / 2].x, y);
+    g.fillStyle(this.shell.rim, 0.86 * alpha).fillCircle(emitterX, emitterY, 3 * scale);
   }
 
   bladeAnchor(): { x: number; y: number; facing: 1 | -1 } {

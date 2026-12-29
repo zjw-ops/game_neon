@@ -47,7 +47,7 @@ export function buildNeonCoreArena(
   // FAR 背景
   const far = scene.add.graphics().setDepth(0);
   far.fillGradientStyle(0x0b121c, 0x0b121c, 0x132338, 0x132338, 1);
-  far.fillRect(0, 0, width, groundY);
+  far.fillRect(0, -180, width, groundY + 180);
   const farKey = scene.textures.exists('lab_far_strip') ? 'lab_far_strip' : 'lab_far';
   scene.add.tileSprite(0, groundY - 250, width, 250, farKey).setOrigin(0, 0).setDepth(0).setAlpha(0.58);
   if (scene.textures.exists('lab_mid_strip')) {
@@ -73,7 +73,7 @@ export function buildNeonCoreArena(
   mid.fillEllipse(cx, cy + 20, 480, 340);
 
   // 结构立柱
-  for (const x of [150, 350, 930, 1130]) {
+  for (const x of [150, 350, width - 350, width - 150]) {
     mid.fillStyle(0x162230, 1);
     mid.fillRect(x - 16, 56, 32, groundY - 56);
     mid.fillStyle(0x2c3d50, 0.9);
@@ -132,8 +132,10 @@ export function buildNeonCoreArena(
 
   // 地面：复用模块金属地板，左右两侧金属包边 + 克制的能量灯带
   const groundG = scene.add.graphics().setDepth(6);
+  const floorBottom = height + 110;
+  groundG.fillStyle(0x101822).fillRect(0, groundY, width, floorBottom - groundY);
   if (scene.textures.exists('mod_floor')) {
-    scene.add.tileSprite(0, groundY, width, height - groundY, 'mod_floor').setOrigin(0, 0).setDepth(6);
+    scene.add.tileSprite(0, groundY, width, floorBottom - groundY, 'mod_floor').setOrigin(0, 0).setDepth(6);
   }
   groundG.fillStyle(0x6d849c, 0.55);
   groundG.fillRect(0, groundY, width, 2);

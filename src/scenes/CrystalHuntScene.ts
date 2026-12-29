@@ -16,6 +16,8 @@ import {
   EXPLORATION_CRYSTAL_BY_ID,
   EXPLORATION_LAYOUT,
   EXPLORATION_TUNING,
+  PHASE_BRIDGE,
+  explorationX,
   EXPLORE_SCORE,
   ZONES,
   type CrystalKind,
@@ -296,8 +298,8 @@ export default class CrystalHuntScene extends Phaser.Scene {
 
   private buildWorld(): void {
     this.buildBackdrop();
-    this.addGroundSegment(0, 2880);
-    this.addGroundSegment(3340, EXPLORATION_TUNING.worldWidth);
+    this.addGroundSegment(0, explorationX(2880));
+    this.addGroundSegment(explorationX(3340), EXPLORATION_TUNING.worldWidth);
 
     this.buildEntryZone();
     this.buildEnergyLab();
@@ -336,6 +338,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
   }
 
   private addPlatform(x: number, topY: number, width: number, accent = 0x22e6ff): void {
+    x = explorationX(x);
     drawPlatformArt(this, x, topY, width, accent);
     // 单向平台：碰撞由 canLandOnPlatform 过滤，只从上方站立，下方可跳穿
     // 碰撞体向下加厚但顶面不变，避免 30fps 高速下落时穿过 18px 的视觉薄板。
@@ -384,12 +387,12 @@ export default class CrystalHuntScene extends Phaser.Scene {
     }
 
     this.secretWall = this.add
-      .rectangle(1352, 502, 42, 236, 0x101a3a, 1)
+      .rectangle(explorationX(1352), 502, 42, 236, 0x101a3a, 1)
       .setStrokeStyle(2, 0x36a7ff, 0.7)
       .setDepth(WORLD_DEPTH);
     this.secretWall.setVisible(false);
     this.add
-      .text(1352, 384, 'SEALED\nARCHIVE', {
+      .text(explorationX(1352), 384, 'SEALED\nARCHIVE', {
         fontFamily: UI_FONT,
         fontSize: '11px',
         align: 'center',
@@ -405,9 +408,10 @@ export default class CrystalHuntScene extends Phaser.Scene {
 
   private buildPhaseChamber(): void {
     this.addCrystal('phase-1', 'PURPLE', 2780, 570, false);
-    this.bridgeVisual = this.add.rectangle(3140, 604, 400, 24, 0x6a2d99, 0.15).setVisible(false);
-    this.bridge = this.physics.add.staticImage(3140, 604, 'px');
-    this.bridge.setDisplaySize(400, 32).setVisible(false).refreshBody();
+    const { x, y, width } = PHASE_BRIDGE;
+    this.bridgeVisual = this.add.rectangle(x, y, width, 24, 0x6a2d99, 0.15).setVisible(false);
+    this.bridge = this.physics.add.staticImage(x, y, 'px');
+    this.bridge.setDisplaySize(width, 32).setVisible(false).refreshBody();
     this.solids.add(this.bridge);
     // 初始相位未开启，桥不可站立，避免绕过相位机关
     this.setPhaseVisual(false);
@@ -417,7 +421,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
     phasePad.status.setText('相位切换');
     this.interactions.push({
       id: 'phase-pad',
-      x: 2700,
+      x: phasePad.x,
       y: 560,
       label: '切换相位空间',
       action: () => this.togglePhase(),
@@ -465,19 +469,20 @@ export default class CrystalHuntScene extends Phaser.Scene {
     }
 
     // 核心启动终端：金属控制台外壳 + 能量环表盘
-    drawTerminalHousing(this, 6030, 490, 150, 260, ART.voltCyan, PUZZLE_DEPTH);
+    const coreX = explorationX(6030);
+    drawTerminalHousing(this, coreX, 490, 150, 260, ART.voltCyan, PUZZLE_DEPTH);
     const bezel = this.add.graphics().setDepth(PUZZLE_DEPTH + 1);
     bezel.lineStyle(4, 0x2b3a4e, 1);
-    bezel.strokeCircle(6030, 440, 52);
+    bezel.strokeCircle(coreX, 440, 52);
     bezel.lineStyle(2, 0x6d849c, 0.8);
     bezel.strokeCircle(6030, 440, 56);
     this.coreHousing = this.add
-      .rectangle(6030, 490, 150, 260, 0x10151e, 0)
+      .rectangle(coreX, 490, 150, 260, 0x10151e, 0)
       .setStrokeStyle(2, ART.voltCyan, 0.8)
       .setDepth(PUZZLE_DEPTH + 2);
-    this.coreLamp = this.add.circle(6030, 440, 38, 0x1d2b3b, 1).setDepth(PUZZLE_DEPTH + 1);
+    this.coreLamp = this.add.circle(coreX, 440, 38, 0x1d2b3b, 1).setDepth(PUZZLE_DEPTH + 1);
     this.add
-      .text(6030, 522, 'ENERGY CORE', {
+      .text(coreX, 522, 'ENERGY CORE', {
         fontFamily: UI_FONT,
         fontSize: '15px',
         fontStyle: 'bold',
@@ -488,7 +493,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
       .setDepth(PUZZLE_DEPTH + 3);
     this.interactions.push({
       id: 'core-activate',
-      x: 6030,
+      x: coreX,
       y: 540,
       label: '启动能源核心',
       action: () => this.activateCore(),
@@ -523,6 +528,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
   }
 
   private addCrystal(id: string, kind: CrystalKind, x: number, y: number, hidden: boolean): CrystalView {
+    x = explorationX(x);
     const tint =
       kind === 'BLUE' ? COLORS.crystalBlue : kind === 'PURPLE' ? COLORS.crystalPurple : COLORS.crystalGold;
     const glow = this.add.image(x, y, 'glow').setTint(tint).setScale(0.58).setAlpha(0.42).setDepth(PUZZLE_DEPTH - 1);
@@ -557,6 +563,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
     code: string,
     accent: number,
   ): PuzzleNodeView {
+    x = explorationX(x);
     drawTerminalHousing(this, x, y, 74, 92, accent, PUZZLE_DEPTH);
     const base = this.add
       .rectangle(x, y + 6, 64, 46, 0x0b1420, 1)

@@ -8,11 +8,12 @@ import FighterRig from '@/art/FighterRig';
 import { ART } from '@/config/art.config';
 import { ACTION_LABEL, keyLabel, loadBindings, type Action } from '@/config/controls.config';
 import { audio } from '@/systems/AudioManager';
+import { DuelCamera } from '@/systems/DuelCamera';
 import { InputManager } from '@/systems/InputManager';
 import { createPanel, MONO_FONT, textStyle } from '@/ui/UiTheme';
 
-const DUMMY_X = 705;
-const PLAYER_X = 615;
+const DUMMY_X = ARENA.width / 2 + 65;
+const PLAYER_X = ARENA.width / 2 - 25;
 const DUMMY_FIGHTER = 'TITAN';
 const ACTIONS: Action[] = ['left', 'right', 'jump', 'light', 'heavy', 'dodge', 'block'];
 const METRIC_LABELS = {
@@ -33,6 +34,7 @@ export default class TrainingScene extends Phaser.Scene {
   private sims!: [SimState, SimState];
   private controls!: InputManager;
   private fx!: BattleEffects;
+  private duelCamera!: DuelCamera;
   private metrics!: Metrics;
   private accumulator = 0;
   private elapsed = 0;
@@ -81,7 +83,9 @@ export default class TrainingScene extends Phaser.Scene {
 
     const binding = loadBindings();
     this.controls = new InputManager(this, binding);
-    this.buildHud(binding);
+    this.duelCamera = new DuelCamera(this);
+    this.duelCamera.update(this.sims[0], this.sims[1], 0);
+    this.duelCamera.buildOverlay(() => this.buildHud(binding));
 
     const keyboard = this.input.keyboard;
     keyboard?.once('keydown', () => audio.unlock());
@@ -115,10 +119,12 @@ export default class TrainingScene extends Phaser.Scene {
           : null,
         attackSpeed: FIGHTER_STATS[fighter].attackSpeed,
         invulnerable: sim.invuln > 0,
+        unlimitedGuard: index === 1 && this.dummyGuard,
       });
     });
     this.dummyMarker.setX(this.sims[1].x);
     this.dummyLabel.setX(this.sims[1].x);
+    this.duelCamera.update(this.sims[0], this.sims[1], delta);
     this.arena.update(time);
     this.fx.update(Math.min(delta / 1000, 0.05));
     for (const [action, text] of this.inputTexts) {
@@ -179,7 +185,7 @@ export default class TrainingScene extends Phaser.Scene {
       metrics.combo = 0;
       metrics.comboDamage = 0;
       audio.block();
-      this.fx.shield(hit.x, hit.y, this.sims[1].facing);
+      this.fx.shieldImpact({ x: hit.x, y: hit.y, facing: this.sims[1].facing, color: this.rigs[1].guardColor });
     } else {
       metrics.combo += 1;
       metrics.comboDamage += hit.damage;
@@ -187,10 +193,10 @@ export default class TrainingScene extends Phaser.Scene {
       metrics.maxComboDamage = Math.max(metrics.maxComboDamage, metrics.comboDamage);
       this.comboUntil = this.elapsed + COMBAT.comboWindowMs;
       audio.hit(hit.heavy, metrics.combo);
+      this.fx.impact(hit.x, hit.y, hit.heavy);
     }
     this.updateMetrics();
 
-    this.fx.impact(hit.x, hit.y, hit.blocked, hit.heavy);
     const damageText = hit.blocked ? `格挡 ${hit.damage}` : String(hit.damage);
     const color = hit.blocked ? '#79ebff' : hit.heavy ? '#f5c451' : '#f4f7ff';
     const label = this.add.text(hit.x, hit.y - 42, damageText, {
@@ -198,6 +204,7 @@ export default class TrainingScene extends Phaser.Scene {
       stroke: '#05060f',
       strokeThickness: 5,
     }).setOrigin(0.5).setDepth(24);
+    this.duelCamera.showInWorld(label);
     this.tweens.add({
       targets: label, y: label.y - 44, alpha: 0, duration: 560, ease: 'Cubic.Out',
       onComplete: () => label.destroy(),

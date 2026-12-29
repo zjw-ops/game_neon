@@ -10,7 +10,7 @@ import { ART } from '@/config/art.config';
 const ADD = Phaser.BlendModes.ADD;
 const TAU = Math.PI * 2;
 
-type EffectKind = 'slash' | 'wave' | 'shard' | 'ring' | 'flash' | 'streak' | 'shield';
+type EffectKind = 'slash' | 'wave' | 'shard' | 'ring' | 'flash' | 'streak';
 
 interface Effect {
   kind: EffectKind;
@@ -130,21 +130,21 @@ export class BattleEffects {
     });
   }
 
-  /** 命中 / 格挡冲击：几何碎片 + 闪光 + 冲击环（不再创建粒子发射器） */
-  impact(x: number, y: number, blocked: boolean, heavy: boolean): void {
-    const color = blocked ? ART.voltCyan : heavy ? ART.rewardGold : ART.energyWhite;
-    const accent = blocked ? ART.energyWhite : ART.voltCyan;
+  /** 角色受击：几何碎片、闪光与冲击环。 */
+  impact(x: number, y: number, heavy: boolean): void {
+    const color = heavy ? ART.rewardGold : ART.energyWhite;
+    const accent = ART.voltCyan;
 
     this.push({
       kind: 'flash', x, y, vx: 0, vy: 0, age: 0, life: heavy ? 0.14 : 0.09,
-      size: blocked ? 26 : heavy ? 52 : 34, angle: 0, spin: 0, color: ART.energyWhite, accent: color, facing: 1, heavy,
+      size: heavy ? 52 : 34, angle: 0, spin: 0, color: ART.energyWhite, accent: color, facing: 1, heavy,
     });
     this.push({
       kind: 'ring', x, y, vx: 0, vy: 0, age: 0, life: heavy ? 0.32 : 0.22,
-      size: heavy ? 92 : blocked ? 58 : 64, angle: 0, spin: 0, color, accent, facing: 1, heavy,
+      size: heavy ? 92 : 64, angle: 0, spin: 0, color, accent, facing: 1, heavy,
     });
 
-    const count = blocked ? 8 : heavy ? 18 : 12;
+    const count = heavy ? 18 : 12;
     for (let i = 0; i < count; i++) {
       const a = (i / count) * TAU + (i % 3) * 0.21;
       const speed = (heavy ? 340 : 240) * (0.6 + ((i * 37) % 60) / 100);
@@ -167,12 +167,22 @@ export class BattleEffects {
     }
   }
 
-  /** 格挡护盾弧光 */
-  shield(x: number, y: number, facing: 1 | -1): void {
+  /** 格挡：盾面接触点的短闪光和少量向外飞散的火花。 */
+  shieldImpact({ x, y, facing, color }: { x: number; y: number; facing: 1 | -1; color: number }): void {
+    const accent = ART.energyWhite;
     this.push({
-      kind: 'shield', x, y, vx: 0, vy: 0, age: 0, life: 0.2,
-      size: 58, angle: 0, spin: 0, color: ART.voltCyan, accent: ART.energyWhite, facing, heavy: false,
+      kind: 'flash', x, y, vx: 0, vy: 0, age: 0, life: 0.065,
+      size: 12, angle: 0, spin: 0, color: accent, accent: color, facing, heavy: false,
     });
+    for (let index = 0; index < 5; index++) {
+      const angle = -1.0 + index * 0.42;
+      const speed = 105 + (index % 3) * 32;
+      this.push({
+        kind: 'shard', x, y, vx: Math.cos(angle) * speed * facing, vy: Math.sin(angle) * speed - 28,
+        age: 0, life: 0.16 + (index % 2) * 0.06, size: 2.5, angle, spin: 7,
+        color: index % 2 ? accent : color, accent, facing, heavy: false,
+      });
+    }
   }
 
   /** 闪避残影速度线 */
@@ -289,12 +299,6 @@ export class BattleEffects {
             g.lineStyle(3, e.color, 0.6 * alpha);
             g.lineBetween(e.x, yy, e.x - e.facing * len, yy);
           }
-          break;
-        }
-        case 'shield': {
-          const r = e.size * (1 + t * 0.25);
-          crescent(g, e.x, e.y, r, 14 * alpha, -0.9, 0.9, e.facing, e.color, 0.85 * alpha);
-          crescent(g, e.x, e.y, r, 4 * alpha, -0.88, 0.88, e.facing, e.accent, 0.95 * alpha);
           break;
         }
       }

@@ -10,6 +10,7 @@ import { buildNeonCoreArena, type ArenaBackdropHandle } from '@/art/ArenaBackdro
 import { buildModularTextures, preloadIndustrialAssets } from '@/art/IndustrialTiles';
 import { CombatHUD } from '@/ui/CombatHUD';
 import { audio } from '@/systems/AudioManager';
+import { DuelCamera } from '@/systems/DuelCamera';
 import { InputManager } from '@/systems/InputManager';
 import { resetFullMatchPrep } from '@/systems/FullMatchStore';
 import { network } from '@/systems/NetworkManager';
@@ -37,6 +38,7 @@ interface SlotTrack {
 export default class NeonClashScene extends Phaser.Scene {
   private inputManager!: InputManager;
   private hud!: CombatHUD;
+  private duelCamera!: DuelCamera;
   private rigs!: Record<0 | 1, FighterRig>;
   private fx!: BattleEffects;
   private localSim: SimState | null = null;
@@ -82,8 +84,12 @@ export default class NeonClashScene extends Phaser.Scene {
       1: new FighterRig(this, 'TITAN', ARENA.spawn[1], ARENA.groundY, DEPTH.player),
     };
 
-    this.hud = new CombatHUD(this);
-    this.hud.setDepth(DEPTH.hud);
+    this.duelCamera = new DuelCamera(this);
+    this.duelCamera.update(this.rigs[0].root, this.rigs[1].root, 0);
+    this.duelCamera.buildOverlay(() => {
+      this.hud = new CombatHUD(this);
+      this.hud.setDepth(DEPTH.hud);
+    });
 
     this.inputManager = new InputManager(this);
 
@@ -125,9 +131,7 @@ export default class NeonClashScene extends Phaser.Scene {
   }
 
   private buildArena(): void {
-    const { width, height } = this.scale;
-    this.cameras.main.setBackgroundColor(ART.spaceBlack);
-    this.arenaBackdrop = buildNeonCoreArena(this, width, height, ARENA.groundY, ARENA.leftBound, ARENA.rightBound);
+    this.arenaBackdrop = buildNeonCoreArena(this, ARENA.width, ARENA.height, ARENA.groundY, ARENA.leftBound, ARENA.rightBound);
   }
 
   private updateArenaCore(time: number): void {
@@ -160,7 +164,7 @@ export default class NeonClashScene extends Phaser.Scene {
           audio.ko();
           const loser = snapshot.result.players.find((p) => p.hp <= 0);
           const loserSnap = loser ? snapshot.players.find((p) => p.slot === loser.slot) : undefined;
-          this.fx.burst(loserSnap ? loserSnap.x : this.scale.width / 2, ARENA.groundY - 56, loser ? FIGHTER_COLOR[loser.fighter] : ART.voltCyan, 190);
+          this.fx.burst(loserSnap ? loserSnap.x : ARENA.width / 2, ARENA.groundY - 56, loser ? FIGHTER_COLOR[loser.fighter] : ART.voltCyan, 190);
           this.cameras.main.shake(240, 0.007);
         }
         const result = snapshot.result;
@@ -225,7 +229,7 @@ export default class NeonClashScene extends Phaser.Scene {
           x: opponent.x, y: opponent.y, bodyWidth: FIGHTER_STATS[opponent.fighter].bodyWidth,
         });
         network.sendInput(input);
-        this.renderPlayer(me, this.localSim.x, this.localSim.y, this.localSim.vx, this.localSim.vy, this.localSim.facing, dt, time);
+        this.renderPlayer(me, this.localSim.x, this.localSim.y, me.state === 'DODGE' ? me.vx : this.localSim.vx, this.localSim.vy, this.localSim.facing, dt, time);
       } else {
         this.localSim = null;
         this.renderPlayer(me, me.x, me.y, me.vx, me.vy, me.facing, dt, time);
@@ -242,6 +246,7 @@ export default class NeonClashScene extends Phaser.Scene {
       this.rigs[slot].root.setVisible(exists);
     }
 
+    if (snapshot.players.length === 2) this.duelCamera.update(this.rigs[0].root, this.rigs[1].root, delta);
     this.fx.update(dt);
     this.hud.update(snapshot, network.slot, ROUND_TIME);
   }
@@ -325,12 +330,14 @@ export default class NeonClashScene extends Phaser.Scene {
 
     if (hit.blocked) {
       audio.block();
-      this.fx.shield(hit.x, hit.y, hit.defenderSlot === 0 ? -1 : 1);
+      const rig = this.rigs[hit.defenderSlot];
+      const facing = network.latest?.players.find((player) => player.slot === hit.defenderSlot)?.facing ?? rig.bladeAnchor().facing;
+      this.fx.shieldImpact({ x: hit.x, y: hit.y, facing, color: rig.guardColor });
     } else {
       audio.hit(hit.heavy, this.hud.comboCount(hit.attackerSlot));
       if (hit.defenderId === network.playerId) audio.hurt();
+      this.fx.impact(hit.x, hit.y, hit.heavy);
     }
-    this.fx.impact(hit.x, hit.y, hit.blocked, hit.heavy);
     this.cameras.main.shake(
       hit.blocked ? 50 : hit.heavy ? 150 : 80,
       hit.blocked ? 0.0015 : hit.heavy ? 0.006 : 0.003,
@@ -352,6 +359,7 @@ export default class NeonClashScene extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(DEPTH.fx + 2);
+    this.duelCamera.showInWorld(text);
 
     this.tweens.add({
       targets: text,

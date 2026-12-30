@@ -6,7 +6,7 @@ import type { GamePhase, HitInfo, PlayerSnapshot, Snapshot } from '@shared/proto
 import { createSim, stepSim, type SimState } from '@shared/simulation';
 import FighterRig, { type RigFrame } from '@/art/FighterRig';
 import { BattleEffects } from '@/art/BattleEffects';
-import { buildNeonCoreArena, type ArenaBackdropHandle } from '@/art/ArenaBackdrop';
+import { buildArena, type ArenaBackdropHandle } from '@/art/ArenaBackdrop';
 import { buildModularTextures, preloadIndustrialAssets } from '@/art/IndustrialTiles';
 import { CombatHUD } from '@/ui/CombatHUD';
 import { audio } from '@/systems/AudioManager';
@@ -131,10 +131,10 @@ export default class NeonClashScene extends Phaser.Scene {
   }
 
   private buildArena(): void {
-    this.arenaBackdrop = buildNeonCoreArena(this, ARENA.width, ARENA.height, ARENA.groundY, ARENA.leftBound, ARENA.rightBound);
+    this.arenaBackdrop = buildArena(this, network.latest?.arena ?? 'core');
   }
 
-  private updateArenaCore(time: number): void {
+  private updateArena(time: number): void {
     this.arenaBackdrop?.update(time);
   }
 
@@ -193,7 +193,7 @@ export default class NeonClashScene extends Phaser.Scene {
     if (!snapshot) return;
 
     const dt = Math.min(delta / 1000, 0.05);
-    this.updateArenaCore(time);
+    this.updateArena(time);
 
     if (this.hitStop > 0) {
       this.hitStop = Math.max(0, this.hitStop - dt);

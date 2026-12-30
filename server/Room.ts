@@ -1,3 +1,4 @@
+import { isArena, type ArenaId } from '../shared/arenas';
 import type { WebSocket } from 'ws';
 import {
   ARENA,
@@ -147,6 +148,7 @@ export class Room {
   /** 房间模式：由第一名玩家加入时确定 */
   private mode: MatchMode = 'CLASH';
   /** 竞技规则：GROWTH 使用本场探索中获得的强化，FAIR 忽略强化 */
+  private arena: ArenaId = 'core';
   private ruleset: RuleSet = 'GROWTH';
   private tick = 0;
   private timer: NodeJS.Timeout | null = null;
@@ -257,6 +259,13 @@ export class Room {
         if (this.phase !== 'LOBBY' && this.phase !== 'RESULT') return;
         player.fighter = msg.fighter === 'TITAN' ? 'TITAN' : 'VOLT';
         this.refreshPlayerStats(player);
+        break;
+      }
+      case 'arena': {
+        if (this.phase !== 'LOBBY' || player !== this.players[0]) return;
+        if (!isArena(msg.arena) || this.arena === msg.arena) return;
+        this.arena = msg.arena;
+        for (const p of this.players) p.ready = false;
         break;
       }
       case 'ruleset': {
@@ -572,6 +581,8 @@ export class Room {
       serverTime: Date.now(),
       phase: this.phase,
       mode: this.mode,
+      arena: this.arena,
+      hostId: this.players[0]?.id ?? '',
       ruleset: this.ruleset,
       countdown: this.countdown,
       roundTime: this.roundTime,

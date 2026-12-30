@@ -1,3 +1,4 @@
+import type { ArenaId } from './arenas';
 /**
  * 客户端 <-> 服务器 通信协议。
  * 只包含纯类型与常量，不依赖任何运行时库（浏览器与 Node 都能安全导入）。
@@ -6,7 +7,7 @@
 import type { FighterKind } from './balance';
 import type { RuleSet, UpgradeLevels } from './progression';
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 export const MAX_LIGHT_PRESSES = 3;
 
 /**
@@ -143,6 +144,8 @@ export interface RoomSummary {
 }
 
 export interface Snapshot {
+  arena: ArenaId;
+  hostId: string;
   tick: number;
   /** 服务器单调时间（ms） */
   serverTime: number;
@@ -204,6 +207,7 @@ export type ClientMessage =
     }
   | { t: 'input'; seq: number; input: PlayerInput }
   | { t: 'select'; fighter: FighterKind }
+  | { t: 'arena'; arena: ArenaId }
   | { t: 'ruleset'; mode: RuleSet }
   | { t: 'ready'; ready: boolean }
   | { t: 'explore'; report: ExplorationReport }

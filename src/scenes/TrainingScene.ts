@@ -1,8 +1,9 @@
+import { ARENAS, nextArena, type ArenaId } from '@shared/arenas';
 import Phaser from 'phaser';
 import { ARENA, COMBAT, FIGHTER_STATS, TICK_MS, type FighterKind } from '@shared/balance';
 import { EMPTY_INPUT } from '@shared/protocol';
 import { createSim, stepMatch, type HitEvent, type SimState } from '@shared/simulation';
-import { buildNeonCoreArena } from '@/art/ArenaBackdrop';
+import { buildArena } from '@/art/ArenaBackdrop';
 import { BattleEffects } from '@/art/BattleEffects';
 import FighterRig from '@/art/FighterRig';
 import { ART } from '@/config/art.config';
@@ -26,9 +27,10 @@ const METRIC_LABELS = {
 };
 
 type Metrics = Record<keyof typeof METRIC_LABELS, number>;
-type TrainingData = { fighter?: FighterKind; dummyGuard?: boolean };
+type TrainingData = { arenaId?: ArenaId; fighter?: FighterKind; dummyGuard?: boolean };
 
 export default class TrainingScene extends Phaser.Scene {
+  private arenaId: ArenaId = 'core';
   private fighter: FighterKind = 'VOLT';
   private dummyGuard = false;
   private sims!: [SimState, SimState];
@@ -45,13 +47,14 @@ export default class TrainingScene extends Phaser.Scene {
   private rigs!: [FighterRig, FighterRig];
   private dummyMarker!: Phaser.GameObjects.Ellipse;
   private dummyLabel!: Phaser.GameObjects.Text;
-  private arena!: ReturnType<typeof buildNeonCoreArena>;
+  private arena!: ReturnType<typeof buildArena>;
 
   constructor() {
     super('TrainingScene');
   }
 
-  create({ fighter = 'VOLT', dummyGuard = false }: TrainingData = {}): void {
+  create({ arenaId = 'core', fighter = 'VOLT', dummyGuard = false }: TrainingData = {}): void {
+    this.arenaId = arenaId;
     this.fighter = fighter;
     this.dummyGuard = dummyGuard;
     this.accumulator = 0;
@@ -67,7 +70,7 @@ export default class TrainingScene extends Phaser.Scene {
     this.sims[1].facing = -1;
 
     this.cameras.main.setBackgroundColor(ART.spaceBlack);
-    this.arena = buildNeonCoreArena(this, ARENA.width, ARENA.height, ARENA.groundY, ARENA.leftBound, ARENA.rightBound);
+    this.arena = buildArena(this, this.arenaId);
     this.fx = new BattleEffects(this, 22);
     this.rigs = [
       new FighterRig(this, fighter, PLAYER_X, ARENA.groundY, 10),
@@ -221,6 +224,9 @@ export default class TrainingScene extends Phaser.Scene {
       this.add.text(20, 12, '训练房', textStyle(30, '#f4f7ff', true)),
       this.add.text(22, 52, '离线单人  /  攻击与键位测试', textStyle(14, '#a9bfce')),
     ]);
+    this.addButton(header, 232, 22, 38, '◀', () => this.reset(this.fighter, nextArena(this.arenaId, -1)));
+    header.add(this.add.text(353, 40, ARENAS[this.arenaId], textStyle(15, '#79ebff', true)).setOrigin(0.5));
+    this.addButton(header, 436, 22, 38, '▶', () => this.reset(this.fighter, nextArena(this.arenaId)));
     const guardLabel = () => `假人防御：${this.dummyGuard ? '开启' : '关闭'}`;
     const guardButton = this.addButton(header, 486, 22, 175, guardLabel(), () => {
       this.dummyGuard = !this.dummyGuard;
@@ -275,10 +281,10 @@ export default class TrainingScene extends Phaser.Scene {
     return text;
   }
 
-  private reset(fighter = this.fighter): void {
+  private reset(fighter = this.fighter, arenaId = this.arenaId): void {
     audio.unlock();
     audio.uiSelect();
-    this.scene.restart({ fighter, dummyGuard: this.dummyGuard });
+    this.scene.restart({ arenaId, fighter, dummyGuard: this.dummyGuard });
   }
 
   private leave(): void {

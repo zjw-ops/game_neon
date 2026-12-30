@@ -1,3 +1,4 @@
+import { preloadArenas } from '@/art/ThemedArena';
 import Phaser from 'phaser';
 import { createProceduralTextures, COLORS } from '@/utils/textures';
 import { buildModularTextures, preloadIndustrialAssets } from '@/art/IndustrialTiles';
@@ -13,6 +14,7 @@ export default class BootScene extends Phaser.Scene {
 
   preload(): void {
     preloadIndustrialAssets(this);
+    preloadArenas(this);
   }
 
   create(): void {

@@ -8,6 +8,7 @@
  *   「无跳区通关」奖励），避免玩家用跳区换取更高总分。
  */
 
+import { MAP_WIDTH_MULTIPLIER, VIEWPORT } from '@shared/balance';
 import type { CrystalKind } from '@shared/progression';
 
 export type { CrystalKind };
@@ -69,9 +70,19 @@ export const EXPLORE_SCORE = {
   noSkipBonus: 500,
 } as const;
 
+const ORIGINAL_ZONE_WIDTH = VIEWPORT.width;
+const ZONE_WIDTH = ORIGINAL_ZONE_WIDTH * MAP_WIDTH_MULTIPLIER;
+
+/** 在每个区域末尾加宽走廊，保留区域内的跳台间距。 */
+export function explorationX(originalX: number): number {
+  return originalX + Math.floor(originalX / ORIGINAL_ZONE_WIDTH) * (ZONE_WIDTH - ORIGINAL_ZONE_WIDTH);
+}
+
+export const PHASE_BRIDGE = { x: explorationX(3140), y: 604, width: 400 } as const;
+
 /** 探索阶段运动与碰撞参数。逻辑分辨率仍为 1280x720，世界横向滚动。 */
 export const EXPLORATION_TUNING: ExplorationTuning = {
-  worldWidth: 6400,
+  worldWidth: ZONES.length * ZONE_WIDTH,
   worldHeight: 840,
   groundY: 620,
   gravity: 2200,
@@ -87,31 +98,31 @@ export const EXPLORATION_TUNING: ExplorationTuning = {
 export const EXPLORATION_LAYOUT: Record<string, ExplorationZoneLayout> = {
   entry: {
     startX: 0,
-    endX: 1280,
+    endX: ZONE_WIDTH * 1,
     accent: 0x22e6ff,
     objective: '收集 3 枚能源晶块，熟悉移动与跳跃',
   },
   'energy-lab': {
-    startX: 1280,
-    endX: 2560,
+    startX: ZONE_WIDTH * 1,
+    endX: ZONE_WIDTH * 2,
     accent: 0x36a7ff,
     objective: '按 III → I → II 启动能源电路',
   },
   'phase-chamber': {
-    startX: 2560,
-    endX: 3840,
+    startX: ZONE_WIDTH * 2,
+    endX: ZONE_WIDTH * 3,
     accent: 0xb14dff,
     objective: '切换相位，越过断桥并取得相位核心',
   },
   'mech-vault': {
-    startX: 3840,
-    endX: 5120,
+    startX: ZONE_WIDTH * 3,
+    endX: ZONE_WIDTH * 4,
     accent: 0xffb84d,
     objective: '按 II → I → III 拉动机械杠杆',
   },
   'core-room': {
-    startX: 5120,
-    endX: 6400,
+    startX: ZONE_WIDTH * 4,
+    endX: ZONE_WIDTH * 5,
     accent: 0xff4bd8,
     objective: '按 II → III → I 校准核心，再启动能源核心',
   },

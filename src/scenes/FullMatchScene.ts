@@ -1,3 +1,4 @@
+import { createRoomArenaPicker } from '@/ui/RoomArenaPicker';
 import Phaser from 'phaser';
 import { FIGHTER_LABEL, type FighterKind, type FighterStats } from '@shared/balance';
 import type { ExplorationReport, PlayerSnapshot, Snapshot } from '@shared/protocol';
@@ -100,6 +101,7 @@ export default class FullMatchScene extends Phaser.Scene {
       .text(width / 2, 688, 'ENTER 开始探索    SPACE 准备 / 取消    ← → 切换角色    ESC 离开房间', textStyle(12.5, '#6E839A'))
       .setOrigin(0.5);
 
+    createRoomArenaPicker(this);
     network.on('snapshot', this.handleSnapshot, this);
     network.on('notice', this.handleNotice, this);
     network.on('status', this.handleStatus, this);

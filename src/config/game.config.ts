@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { ARENA } from '@shared/balance';
+import { VIEWPORT } from '@shared/balance';
 
 /**
  * Phaser 游戏配置。
@@ -10,8 +10,8 @@ export const gameConfig: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
   parent: 'game-root',
   backgroundColor: '#05060f',
-  width: ARENA.width,
-  height: ARENA.height,
+  width: VIEWPORT.width,
+  height: VIEWPORT.height,
   // 角色与特效均为矢量绘制，关闭像素化与整数取整以保证线条平滑
   pixelArt: false,
   roundPixels: false,

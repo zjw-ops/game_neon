@@ -341,8 +341,10 @@ export default class MainMenuScene extends Phaser.Scene {
       return this.attackWindow(local - 0.9, 'HEAVY', 0, cfg.heavy.windup, cfg.heavy.active, cfg.heavy.recovery);
     }
     if (variant === 2 && local > 1.0 && local < 2.5) {
-      if (local < 1.5) {
-        return { state: 'DODGE', stateTime: local - 1.0, attack: null, grounded: true, vx: 0, vy: 0, invulnerable: true };
+      const dodgeTime = local - 1.0;
+      if (dodgeTime < cfg.dodgeDuration) {
+        const speed = cfg.dodgeSpeed * (1 - (dodgeTime / cfg.dodgeDuration) ** 3);
+        return { state: 'DODGE', stateTime: dodgeTime, attack: null, grounded: true, vx: fighter === 'VOLT' ? -speed : speed, vy: 0, invulnerable: true };
       }
       return { state: 'BLOCK', stateTime: local - 1.5, attack: null, grounded: true, vx: 0, vy: 0, invulnerable: false };
     }

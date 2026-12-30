@@ -10,7 +10,7 @@ import { WebSocket } from 'ws';
 
 const URL = process.env.NEON_WS ?? 'ws://127.0.0.1:8080';
 const ROOM = 'SMOKE';
-const VERSION = 3;
+const VERSION = 4;
 
 const log = (...args) => console.log('  ', ...args);
 let failures = 0;
@@ -62,6 +62,15 @@ async function main() {
   await wait(200);
   check('房间内可见两名玩家', a.latest?.players.length === 2, `got ${a.latest?.players.length}`);
 
+  b.ws.send(JSON.stringify({ t: 'arena', arena: 'orbit' }));
+  a.ws.send(JSON.stringify({ t: 'arena', arena: 'invalid' }));
+  await wait(150);
+  check('拒绝非房主和无效地图', a.latest.arena === 'core' && b.latest.hostId === a.welcome.playerId);
+  a.ws.send(JSON.stringify({ t: 'ready', ready: true }));
+  a.ws.send(JSON.stringify({ t: 'arena', arena: 'abyss' }));
+  await wait(150);
+  check('切图同步并清除准备', a.latest.arena === 'abyss' && b.latest.arena === 'abyss' && !meOf(a).ready);
+
   // 不再有永久角色成长：旧客户端上报的 join.levels 会被忽略
   check('加入时上报的永久等级被忽略', meOf(a)?.maxHp === 100, `maxHp ${meOf(a)?.maxHp}`);
   check('未上报等级使用基础属性', meOf(b)?.maxHp === 100, `maxHp ${meOf(b)?.maxHp}`);
@@ -111,10 +120,12 @@ async function main() {
   await wait(200);
   check('双方准备后进入倒计时', a.latest.phase === 'COUNTDOWN', a.latest.phase);
 
+  a.ws.send(JSON.stringify({ t: 'arena', arena: 'sunset' }));
   const startX = a.latest.players.find((p) => p.slot === a.welcome.slot).x;
   await wait(3400);
   check('倒计时结束后进入战斗', a.latest.phase === 'COMBAT', a.latest.phase);
 
+  check('倒计时后锁定地图', a.latest.arena === 'abyss' && b.latest.arena === 'abyss');
   // 持续按住右移 500ms
   const start = Date.now();
   while (Date.now() - start < 500) {
@@ -246,6 +257,7 @@ async function main() {
   check('本场强化单独结算', meOf(c)?.maxHp === 120, `maxHp ${meOf(c)?.maxHp}`);
   check('本场强化等级已同步', meOf(c)?.tempLevels?.hp === 2, JSON.stringify(meOf(c)?.tempLevels));
 
+  c.ws.send(JSON.stringify({ t: 'arena', arena: 'sunset' }));
   const d = await connect('DELTA', { hp: 1 }, 'FULL', roomFull);
   await wait(200);
   check('对手加入同一 FULL MATCH 房间', d.latest?.mode === 'FULL' && d.latest?.players.length === 2);
@@ -258,6 +270,7 @@ async function main() {
   check('单人准备不触发 FULL MATCH 开赛', c.latest?.phase === 'LOBBY', c.latest?.phase);
   d.ws.send(JSON.stringify({ t: 'ready', ready: true }));
   await wait(250);
+  check('完整比赛地图同步', c.latest.arena === 'sunset' && d.latest.arena === 'sunset');
   check('FULL MATCH 双方准备后进入倒计时', c.latest?.phase === 'COUNTDOWN', c.latest?.phase);
   await wait(3400);
   check('FULL MATCH 进入战斗', c.latest?.phase === 'COMBAT', c.latest?.phase);

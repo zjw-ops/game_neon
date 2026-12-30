@@ -4,6 +4,7 @@
  */
 
 import { ARENA, COMBAT, type AttackConfig, type FighterStats } from './balance';
+import { guardShieldOf, shieldContact } from './guard';
 import { MAX_LIGHT_PRESSES, type AttackPhase, type CombatState, type PlayerInput } from './protocol';
 
 export interface SimState {
@@ -71,6 +72,8 @@ interface PendingHit {
   impactX: number;
   impactY: number;
 }
+
+const HIT_DECELERATION = ARENA.friction * 0.35 * COMBAT.knockbackDistanceMultiplier;
 
 function approach(current: number, target: number, maxDelta: number): number {
   const diff = target - current;
@@ -177,7 +180,7 @@ export function stepMatch(
   const events: HitEvent[] = [];
   for (const hit of pending) {
     const hitsDummy = options?.trainingDummy === true && hit.defenderSlot === 1;
-    applyHit(sims, hit, events, hitsDummy);
+    applyHit(sims, hit, events, hitsDummy, dt);
   }
   return events;
 }
@@ -204,7 +207,8 @@ function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: 
   if (sim.state === 'HIT') {
     const previousStun = sim.hitstun;
     sim.hitstun = Math.max(0, previousStun - dt);
-    sim.vx = approach(sim.vx, 0, ARENA.friction * 0.35 * dt);
+    // 初速与减速使用相同倍率，按相同节奏停住并放大位移。
+    sim.vx = approach(sim.vx, 0, HIT_DECELERATION * dt);
     if (sim.knockbackRemaining !== 0) {
       // 逐步衰减剩余位移，最后一帧补足距离。场地边缘仍会截断击退。
       const fractionLeft = sim.hitstun / previousStun;
@@ -222,9 +226,12 @@ function stepPlayer(sim: SimState, input: PlayerInput, stats: FighterStats, dt: 
   }
 
   if (sim.state === 'DODGE') {
+    // 起步直接给满推力，随后逐渐收掉速度，结束时停住。
+    const progress = Math.min(1, sim.stateTime / stats.dodgeDuration);
+    sim.vx = Math.sign(sim.vx) * stats.dodgeSpeed * (1 - progress ** 3);
     integrate(sim, dt);
     sim.x = clampX(sim.x, sim);
-    if (sim.stateTime >= stats.dodgeDuration) setNeutral(sim);
+    if (progress === 1) setNeutral(sim);
     return;
   }
 
@@ -472,23 +479,22 @@ function collectHit(
   const hitbox = hitboxOf(attacker, attackerStats);
   if (!hitbox) return null;
   const hurtbox = hurtboxOf(defender, defenderStats);
-  if (!overlaps(hitbox, hurtbox)) return null;
 
   const cfg = attackConfig(attacker, attackerStats);
   if (!cfg) return null;
 
   const attackerDir: 1 | -1 = attacker.x >= defender.x ? 1 : -1;
-  const blocked = defender.state === 'BLOCK' && defender.facing === attackerDir;
+  const guard = defender.state === 'BLOCK' && defender.grounded && defender.facing === attackerDir
+    ? shieldContact(hitbox, guardShieldOf(defender.x, defender.y, defender.facing, defender.stateTime, defenderStats))
+    : null;
+  if (!guard && !overlaps(hitbox, hurtbox)) return null;
 
   let damage = cfg.damage;
   let knockback = cfg.knockback;
   const finisher = attacker.attackKind === 'LIGHT' && attacker.attackStage === 3;
   const heavy = attacker.attackKind === 'HEAVY';
-  if (finisher) {
-    damage *= COMBAT.comboStage3DamageMul;
-    knockback *= COMBAT.comboStage3KnockbackMul;
-  }
-  const strongKnockback = !blocked && (heavy || finisher);
+  if (finisher) damage *= COMBAT.comboStage3DamageMul;
+  const strongKnockback = heavy || finisher;
   let knockbackBodyWidths = attackerStats.bonusKnockbackBodyWidths;
   if (strongKnockback) {
     knockback = 0;
@@ -498,29 +504,30 @@ function collectHit(
     knockback *= attackerStats.lightOpenerKnockbackMul;
     knockbackBodyWidths *= attackerStats.lightOpenerKnockbackMul;
   }
-  // 常驻伤害减免（防御强化）先于格挡减免结算
   damage *= 1 - defenderStats.damageReduction;
-  if (blocked) {
-    damage *= 1 - defenderStats.blockReduction;
-    knockback *= COMBAT.blockKnockbackMul;
-    knockbackBodyWidths *= COMBAT.blockKnockbackMul;
-  }
 
   return {
     attackerSlot,
     defenderSlot,
-    damage: Math.max(1, Math.round(damage)),
-    knockback,
-    knockbackDistance: knockbackBodyWidths * defenderStats.bodyWidth,
-    blocked,
+    damage: guard ? 0 : Math.max(1, Math.round(damage)),
+    knockback: knockback * COMBAT.knockbackDistanceMultiplier,
+    knockbackDistance: knockbackBodyWidths * defenderStats.bodyWidth * COMBAT.knockbackDistanceMultiplier,
+    blocked: guard !== null,
     heavy,
     attackerDir,
-    impactX: defender.x,
-    impactY: hurtbox.y + hurtbox.h * 0.45,
+    impactX: guard?.x ?? defender.x,
+    impactY: guard?.y ?? hurtbox.y + hurtbox.h * 0.45,
   };
 }
 
-function applyHit(sims: [SimState, SimState], hit: PendingHit, events: HitEvent[], hitsDummy: boolean): void {
+/** 离散刹车的位移之和，与普通受击逐帧积分的顺序相同。 */
+function velocityKnockbackDistance(speed: number, stun: number, dt: number): number {
+  const speedLoss = HIT_DECELERATION * dt;
+  const frames = Math.min(Math.floor(speed / speedLoss), Math.ceil(stun / dt));
+  return frames * (speed - speedLoss * (frames + 1) / 2) * dt;
+}
+
+function applyHit(sims: [SimState, SimState], hit: PendingHit, events: HitEvent[], hitsDummy: boolean, dt: number): void {
   const attacker = sims[hit.attackerSlot];
   const defender = sims[hit.defenderSlot];
   if (defender.state === 'DEAD') return;
@@ -537,9 +544,17 @@ function applyHit(sims: [SimState, SimState], hit: PendingHit, events: HitEvent[
   defender.queuedLightPresses = 0;
   defender.comboWindow = 0;
   defender.blockTime = 0;
-  defender.hitstun = hit.blocked ? COMBAT.blockStun : hit.heavy ? COMBAT.hitstunHeavy : COMBAT.hitstunLight;
-  defender.knockbackRemaining = -hit.attackerDir * hit.knockbackDistance;
-  defender.vx = hitsDummy ? 0 : -hit.attackerDir * hit.knockback;
+  const hitstun = hit.heavy ? COMBAT.hitstunHeavy : COMBAT.hitstunLight;
+  const speed = hitsDummy ? 0 : hit.knockback;
+  defender.hitstun = hit.blocked ? COMBAT.blockStun : hitstun;
+  if (hit.blocked) {
+    const directDistance = hit.knockbackDistance + velocityKnockbackDistance(speed, hitstun, dt);
+    defender.knockbackRemaining = -hit.attackerDir * directDistance * COMBAT.blockKnockbackMul;
+    defender.vx = 0;
+  } else {
+    defender.knockbackRemaining = -hit.attackerDir * hit.knockbackDistance;
+    defender.vx = -hit.attackerDir * speed;
+  }
 
   if (!hit.blocked && hit.heavy) {
     defender.vy = COMBAT.knockbackUpHeavy;

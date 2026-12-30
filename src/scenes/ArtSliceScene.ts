@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { MAP_WIDTH_MULTIPLIER } from '@shared/balance';
 import { preloadIndustrialAssets } from '@/art/IndustrialTiles';
 import { ART, SLICE, ART_CSS, UI_FONT } from '@/config/art.config';
 import SliceHud from '@/ui/SliceHud';
@@ -78,6 +79,7 @@ export default class ArtSliceScene extends Phaser.Scene {
     const collision = map.createLayer('Collision', tileset, 0, 0);
     const fore = map.createLayer('Foreground', tileset, 0, 0);
     if (!back || !ground || !collision || !fore) throw new Error('地图图层缺失');
+    for (const layer of [back, ground, collision, fore]) layer.setScale(MAP_WIDTH_MULTIPLIER, 1);
     back.setDepth(2);
     ground.setDepth(4);
     collision.setVisible(false);
@@ -85,8 +87,9 @@ export default class ArtSliceScene extends Phaser.Scene {
     fore.setDepth(20);
 
     this.physics.world.gravity.y = SLICE.gravity;
-    this.physics.world.setBounds(0, 0, map.widthInPixels, map.heightInPixels);
-    cam.setBounds(0, 0, map.widthInPixels, map.heightInPixels);
+    const worldWidth = map.widthInPixels * MAP_WIDTH_MULTIPLIER;
+    this.physics.world.setBounds(0, 0, worldWidth, map.heightInPixels);
+    cam.setBounds(0, 0, worldWidth, map.heightInPixels);
 
     const objects = map.getObjectLayer('Objects')?.objects ?? [];
     const spawn = objects.find((o) => o.type === 'spawn');
@@ -94,7 +97,7 @@ export default class ArtSliceScene extends Phaser.Scene {
 
     this.buildDecorations(objects);
     this.buildCrystals(objects);
-    this.buildPlayer(num(spawn.x), num(spawn.y));
+    this.buildPlayer(num(spawn.x) * MAP_WIDTH_MULTIPLIER, num(spawn.y));
     this.buildAmbientVfx(map.getObjectLayer('VFX')?.objects ?? []);
     this.buildInput();
     this.buildAtmosphere();
@@ -205,7 +208,7 @@ export default class ArtSliceScene extends Phaser.Scene {
 
   private buildDecorations(objects: Phaser.Types.Tilemaps.TiledObject[]): void {
     for (const obj of objects) {
-      const x = num(obj.x);
+      const x = num(obj.x) * MAP_WIDTH_MULTIPLIER;
       const y = num(obj.y);
       switch (obj.type) {
         case 'deco_tank':
@@ -230,7 +233,7 @@ export default class ArtSliceScene extends Phaser.Scene {
     this.crystals = this.physics.add.group({ allowGravity: false, immovable: true });
     for (const obj of objects) {
       if (obj.type !== 'crystal') continue;
-      const cx = num(obj.x);
+      const cx = num(obj.x) * MAP_WIDTH_MULTIPLIER;
       const cy = num(obj.y);
       const crystal = this.crystals.create(cx, cy, 'crystal_blue') as Phaser.Physics.Arcade.Sprite;
       crystal.setDepth(6).setScale(0.82);
@@ -282,7 +285,7 @@ export default class ArtSliceScene extends Phaser.Scene {
 
   private buildAmbientVfx(objects: Phaser.Types.Tilemaps.TiledObject[]): void {
     for (const obj of objects) {
-      const x = num(obj.x);
+      const x = num(obj.x) * MAP_WIDTH_MULTIPLIER;
       const y = num(obj.y);
       const ring = this.add.graphics().setPosition(x, y).setDepth(2).setBlendMode(Phaser.BlendModes.ADD);
       ring.lineStyle(1.5, ART.voltCyan, 0.7);

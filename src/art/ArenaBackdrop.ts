@@ -1,3 +1,6 @@
+import { ARENA } from '@shared/balance';
+import type { ArenaId } from '@shared/arenas';
+import { buildThemedArena } from './ThemedArena';
 import Phaser from 'phaser';
 import { ART } from '@/config/art.config';
 
@@ -36,18 +39,68 @@ export interface ArenaBackdropHandle {
   destroy(): void;
 }
 
-export function buildNeonCoreArena(
-  scene: Phaser.Scene,
-  width: number,
-  height: number,
-  groundY: number,
-  leftBound: number,
-  rightBound: number,
-): ArenaBackdropHandle {
+export function buildArena(scene: Phaser.Scene, id: ArenaId): ArenaBackdropHandle {
+  const { width, height, groundY, leftBound, rightBound } = ARENA;
+  const backdrop = id === 'core' ? buildNeonCoreArena(scene) : buildThemedArena(scene, id);
+
+  // 两侧能量立柱（NEAR 装饰，位于战斗边界外侧附近）
+  const pillars = scene.add.graphics().setDepth(4);
+  for (const [px, color] of [[72, ART.voltCyan], [width - 72, ART.titanPurple]] as const) {
+    // 基座
+    poly(pillars, 0x1b2836, 1, [[px - 42, groundY], [px + 42, groundY], [px + 34, groundY - 46], [px - 34, groundY - 46]]);
+    pillars.lineStyle(1.5, 0x465c74, 0.7);
+    pillars.strokeRect(px - 26, groundY - 260, 52, 218);
+    pillars.fillStyle(0x15202d, 1);
+    pillars.fillRect(px - 26, groundY - 260, 52, 218);
+    // 内部竖向能量槽（窄而克制）
+    pillars.fillStyle(color, 0.22);
+    pillars.fillRect(px - 11, groundY - 246, 22, 190);
+    pillars.fillStyle(color, 0.75);
+    pillars.fillRect(px - 4, groundY - 242, 8, 182);
+    // 顶部金属帽
+    poly(pillars, 0x2b3a4e, 1, [[px - 32, groundY - 260], [px - 24, groundY - 282], [px + 24, groundY - 282], [px + 32, groundY - 260]]);
+    pillars.fillStyle(color, 0.9);
+    pillars.fillRect(px - 16, groundY - 278, 32, 3);
+  }
+
+  // 地面：复用模块金属地板，左右两侧金属包边 + 克制的能量灯带
+  const groundG = scene.add.graphics().setDepth(6);
+  const floorBottom = height + 110;
+  groundG.fillStyle(0x101822).fillRect(0, groundY, width, floorBottom - groundY);
+  if (scene.textures.exists('mod_floor')) {
+    scene.add.tileSprite(0, groundY, width, floorBottom - groundY, 'mod_floor').setOrigin(0, 0).setDepth(6);
+  }
+  groundG.fillStyle(0x6d849c, 0.55);
+  groundG.fillRect(0, groundY, width, 2);
+  // 地面浅灯带（左青右紫，细条、嵌入地面金属中）
+  groundG.fillStyle(ART.voltCyan, 0.45);
+  groundG.fillRect(0, groundY + 6, width / 2, 2);
+  groundG.fillStyle(ART.titanPurple, 0.45);
+  groundG.fillRect(width / 2, groundY + 6, width / 2, 2);
+  groundG.fillStyle(0x090e15, 0.7);
+  groundG.fillRect(0, groundY + 26, width, 4);
+
+  // 战斗边界力场（边界线极细，玩家不会误认成可站立物）
+  const bounds = scene.add.graphics().setDepth(5);
+  bounds.lineStyle(1.5, ART.voltCyan, 0.4);
+  bounds.lineBetween(leftBound, 140, leftBound, groundY);
+  bounds.lineStyle(1.5, ART.titanPurple, 0.4);
+  bounds.lineBetween(rightBound, 140, rightBound, groundY);
+
+  // 背景暗角（聚焦战斗中心）
+  const vignette = scene.add.graphics().setDepth(7);
+  vignette.fillGradientStyle(0x0b121c, 0x0b121c, 0x0b121c, 0x0b121c, 0.45);
+  vignette.fillRect(0, 0, width, 54);
+
+  return backdrop;
+}
+
+function buildNeonCoreArena(scene: Phaser.Scene): ArenaBackdropHandle {
+  const { width, groundY } = ARENA;
   // FAR 背景
   const far = scene.add.graphics().setDepth(0);
   far.fillGradientStyle(0x0b121c, 0x0b121c, 0x132338, 0x132338, 1);
-  far.fillRect(0, 0, width, groundY);
+  far.fillRect(0, -180, width, groundY + 180);
   const farKey = scene.textures.exists('lab_far_strip') ? 'lab_far_strip' : 'lab_far';
   scene.add.tileSprite(0, groundY - 250, width, 250, farKey).setOrigin(0, 0).setDepth(0).setAlpha(0.58);
   if (scene.textures.exists('lab_mid_strip')) {
@@ -73,7 +126,7 @@ export function buildNeonCoreArena(
   mid.fillEllipse(cx, cy + 20, 480, 340);
 
   // 结构立柱
-  for (const x of [150, 350, 930, 1130]) {
+  for (const x of [150, 350, width - 350, width - 150]) {
     mid.fillStyle(0x162230, 1);
     mid.fillRect(x - 16, 56, 32, groundY - 56);
     mid.fillStyle(0x2c3d50, 0.9);
@@ -102,26 +155,6 @@ export function buildNeonCoreArena(
   // 动态反应炉核心与内环（每帧只画这一小块 Graphics）
   const coreFx = scene.add.graphics().setDepth(2).setBlendMode(Phaser.BlendModes.ADD);
 
-  // 两侧能量立柱（NEAR 装饰，位于战斗边界外侧附近）
-  const pillars = scene.add.graphics().setDepth(4);
-  for (const [px, color] of [[72, ART.voltCyan], [width - 72, ART.titanPurple]] as const) {
-    // 基座
-    poly(pillars, 0x1b2836, 1, [[px - 42, groundY], [px + 42, groundY], [px + 34, groundY - 46], [px - 34, groundY - 46]]);
-    pillars.lineStyle(1.5, 0x465c74, 0.7);
-    pillars.strokeRect(px - 26, groundY - 260, 52, 218);
-    pillars.fillStyle(0x15202d, 1);
-    pillars.fillRect(px - 26, groundY - 260, 52, 218);
-    // 内部竖向能量槽（窄而克制）
-    pillars.fillStyle(color, 0.22);
-    pillars.fillRect(px - 11, groundY - 246, 22, 190);
-    pillars.fillStyle(color, 0.75);
-    pillars.fillRect(px - 4, groundY - 242, 8, 182);
-    // 顶部金属帽
-    poly(pillars, 0x2b3a4e, 1, [[px - 32, groundY - 260], [px - 24, groundY - 282], [px + 24, groundY - 282], [px + 32, groundY - 260]]);
-    pillars.fillStyle(color, 0.9);
-    pillars.fillRect(px - 16, groundY - 278, 32, 3);
-  }
-
   // 顶部横向灯带与对称聚光光锥（低透明度，增强空间纵深感）
   const beams = scene.add.graphics().setDepth(3).setBlendMode(Phaser.BlendModes.ADD);
   for (const [bx, color] of [[280, ART.voltBlue], [width - 280, ART.titanPurple]] as const) {
@@ -129,33 +162,6 @@ export function buildNeonCoreArena(
     beams.fillTriangle(bx - 16, 60, bx + 16, 60, bx + 150, groundY);
     beams.fillTriangle(bx - 16, 60, bx - 180, groundY, bx + 16, 60);
   }
-
-  // 地面：复用模块金属地板，左右两侧金属包边 + 克制的能量灯带
-  const groundG = scene.add.graphics().setDepth(6);
-  if (scene.textures.exists('mod_floor')) {
-    scene.add.tileSprite(0, groundY, width, height - groundY, 'mod_floor').setOrigin(0, 0).setDepth(6);
-  }
-  groundG.fillStyle(0x6d849c, 0.55);
-  groundG.fillRect(0, groundY, width, 2);
-  // 地面浅灯带（左青右紫，细条、嵌入地面金属中）
-  groundG.fillStyle(ART.voltCyan, 0.45);
-  groundG.fillRect(0, groundY + 6, width / 2, 2);
-  groundG.fillStyle(ART.titanPurple, 0.45);
-  groundG.fillRect(width / 2, groundY + 6, width / 2, 2);
-  groundG.fillStyle(0x090e15, 0.7);
-  groundG.fillRect(0, groundY + 26, width, 4);
-
-  // 战斗边界力场（边界线极细，玩家不会误认成可站立物）
-  const bounds = scene.add.graphics().setDepth(5);
-  bounds.lineStyle(1.5, ART.voltCyan, 0.4);
-  bounds.lineBetween(leftBound, 140, leftBound, groundY);
-  bounds.lineStyle(1.5, ART.titanPurple, 0.4);
-  bounds.lineBetween(rightBound, 140, rightBound, groundY);
-
-  // 背景暗角（聚焦战斗中心）
-  const vignette = scene.add.graphics().setDepth(7);
-  vignette.fillGradientStyle(0x0b121c, 0x0b121c, 0x0b121c, 0x0b121c, 0.45);
-  vignette.fillRect(0, 0, width, 54);
 
   return {
     update(time: number): void {

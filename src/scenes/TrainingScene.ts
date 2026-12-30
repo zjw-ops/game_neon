@@ -1,18 +1,20 @@
+import { ARENAS, nextArena, type ArenaId } from '@shared/arenas';
 import Phaser from 'phaser';
 import { ARENA, COMBAT, FIGHTER_STATS, TICK_MS, type FighterKind } from '@shared/balance';
 import { EMPTY_INPUT } from '@shared/protocol';
 import { createSim, stepMatch, type HitEvent, type SimState } from '@shared/simulation';
-import { buildNeonCoreArena } from '@/art/ArenaBackdrop';
+import { buildArena } from '@/art/ArenaBackdrop';
 import { BattleEffects } from '@/art/BattleEffects';
 import FighterRig from '@/art/FighterRig';
 import { ART } from '@/config/art.config';
 import { ACTION_LABEL, keyLabel, loadBindings, type Action } from '@/config/controls.config';
 import { audio } from '@/systems/AudioManager';
+import { DuelCamera } from '@/systems/DuelCamera';
 import { InputManager } from '@/systems/InputManager';
 import { createPanel, MONO_FONT, textStyle } from '@/ui/UiTheme';
 
-const DUMMY_X = 705;
-const PLAYER_X = 615;
+const DUMMY_X = ARENA.width / 2 + 65;
+const PLAYER_X = ARENA.width / 2 - 25;
 const DUMMY_FIGHTER = 'TITAN';
 const ACTIONS: Action[] = ['left', 'right', 'jump', 'light', 'heavy', 'dodge', 'block'];
 const METRIC_LABELS = {
@@ -25,14 +27,16 @@ const METRIC_LABELS = {
 };
 
 type Metrics = Record<keyof typeof METRIC_LABELS, number>;
-type TrainingData = { fighter?: FighterKind; dummyGuard?: boolean };
+type TrainingData = { arenaId?: ArenaId; fighter?: FighterKind; dummyGuard?: boolean };
 
 export default class TrainingScene extends Phaser.Scene {
+  private arenaId: ArenaId = 'core';
   private fighter: FighterKind = 'VOLT';
   private dummyGuard = false;
   private sims!: [SimState, SimState];
   private controls!: InputManager;
   private fx!: BattleEffects;
+  private duelCamera!: DuelCamera;
   private metrics!: Metrics;
   private accumulator = 0;
   private elapsed = 0;
@@ -43,13 +47,14 @@ export default class TrainingScene extends Phaser.Scene {
   private rigs!: [FighterRig, FighterRig];
   private dummyMarker!: Phaser.GameObjects.Ellipse;
   private dummyLabel!: Phaser.GameObjects.Text;
-  private arena!: ReturnType<typeof buildNeonCoreArena>;
+  private arena!: ReturnType<typeof buildArena>;
 
   constructor() {
     super('TrainingScene');
   }
 
-  create({ fighter = 'VOLT', dummyGuard = false }: TrainingData = {}): void {
+  create({ arenaId = 'core', fighter = 'VOLT', dummyGuard = false }: TrainingData = {}): void {
+    this.arenaId = arenaId;
     this.fighter = fighter;
     this.dummyGuard = dummyGuard;
     this.accumulator = 0;
@@ -65,7 +70,7 @@ export default class TrainingScene extends Phaser.Scene {
     this.sims[1].facing = -1;
 
     this.cameras.main.setBackgroundColor(ART.spaceBlack);
-    this.arena = buildNeonCoreArena(this, ARENA.width, ARENA.height, ARENA.groundY, ARENA.leftBound, ARENA.rightBound);
+    this.arena = buildArena(this, this.arenaId);
     this.fx = new BattleEffects(this, 22);
     this.rigs = [
       new FighterRig(this, fighter, PLAYER_X, ARENA.groundY, 10),
@@ -81,7 +86,9 @@ export default class TrainingScene extends Phaser.Scene {
 
     const binding = loadBindings();
     this.controls = new InputManager(this, binding);
-    this.buildHud(binding);
+    this.duelCamera = new DuelCamera(this);
+    this.duelCamera.update(this.sims[0], this.sims[1], 0);
+    this.duelCamera.buildOverlay(() => this.buildHud(binding));
 
     const keyboard = this.input.keyboard;
     keyboard?.once('keydown', () => audio.unlock());
@@ -115,10 +122,12 @@ export default class TrainingScene extends Phaser.Scene {
           : null,
         attackSpeed: FIGHTER_STATS[fighter].attackSpeed,
         invulnerable: sim.invuln > 0,
+        unlimitedGuard: index === 1 && this.dummyGuard,
       });
     });
     this.dummyMarker.setX(this.sims[1].x);
     this.dummyLabel.setX(this.sims[1].x);
+    this.duelCamera.update(this.sims[0], this.sims[1], delta);
     this.arena.update(time);
     this.fx.update(Math.min(delta / 1000, 0.05));
     for (const [action, text] of this.inputTexts) {
@@ -179,7 +188,7 @@ export default class TrainingScene extends Phaser.Scene {
       metrics.combo = 0;
       metrics.comboDamage = 0;
       audio.block();
-      this.fx.shield(hit.x, hit.y, this.sims[1].facing);
+      this.fx.shieldImpact({ x: hit.x, y: hit.y, facing: this.sims[1].facing, color: this.rigs[1].guardColor });
     } else {
       metrics.combo += 1;
       metrics.comboDamage += hit.damage;
@@ -187,10 +196,10 @@ export default class TrainingScene extends Phaser.Scene {
       metrics.maxComboDamage = Math.max(metrics.maxComboDamage, metrics.comboDamage);
       this.comboUntil = this.elapsed + COMBAT.comboWindowMs;
       audio.hit(hit.heavy, metrics.combo);
+      this.fx.impact(hit.x, hit.y, hit.heavy);
     }
     this.updateMetrics();
 
-    this.fx.impact(hit.x, hit.y, hit.blocked, hit.heavy);
     const damageText = hit.blocked ? `格挡 ${hit.damage}` : String(hit.damage);
     const color = hit.blocked ? '#79ebff' : hit.heavy ? '#f5c451' : '#f4f7ff';
     const label = this.add.text(hit.x, hit.y - 42, damageText, {
@@ -198,6 +207,7 @@ export default class TrainingScene extends Phaser.Scene {
       stroke: '#05060f',
       strokeThickness: 5,
     }).setOrigin(0.5).setDepth(24);
+    this.duelCamera.showInWorld(label);
     this.tweens.add({
       targets: label, y: label.y - 44, alpha: 0, duration: 560, ease: 'Cubic.Out',
       onComplete: () => label.destroy(),
@@ -214,6 +224,9 @@ export default class TrainingScene extends Phaser.Scene {
       this.add.text(20, 12, '训练房', textStyle(30, '#f4f7ff', true)),
       this.add.text(22, 52, '离线单人  /  攻击与键位测试', textStyle(14, '#a9bfce')),
     ]);
+    this.addButton(header, 232, 22, 38, '◀', () => this.reset(this.fighter, nextArena(this.arenaId, -1)));
+    header.add(this.add.text(353, 40, ARENAS[this.arenaId], textStyle(15, '#79ebff', true)).setOrigin(0.5));
+    this.addButton(header, 436, 22, 38, '▶', () => this.reset(this.fighter, nextArena(this.arenaId)));
     const guardLabel = () => `假人防御：${this.dummyGuard ? '开启' : '关闭'}`;
     const guardButton = this.addButton(header, 486, 22, 175, guardLabel(), () => {
       this.dummyGuard = !this.dummyGuard;
@@ -268,10 +281,10 @@ export default class TrainingScene extends Phaser.Scene {
     return text;
   }
 
-  private reset(fighter = this.fighter): void {
+  private reset(fighter = this.fighter, arenaId = this.arenaId): void {
     audio.unlock();
     audio.uiSelect();
-    this.scene.restart({ fighter, dummyGuard: this.dummyGuard });
+    this.scene.restart({ arenaId, fighter, dummyGuard: this.dummyGuard });
   }
 
   private leave(): void {

@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { PHASE_BRIDGE } from '@/config/exploration.config';
 import { ART, UI_FONT } from '@/config/art.config';
 import { createControlPanel, createEnergyCore, createEnergyTank, createLabBench } from '@/art/LabProps';
 
@@ -376,7 +377,7 @@ export function buildZoneEnvironment(
       gem.setPosition(fx, fy).setDepth(4);
       scene.tweens.add({ targets: gem, y: fy - 14, duration: 2200 + r * 20, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
     }
-    return { bridgeArt: drawPhaseBridgeArt(scene, 3140, 604, 400) };
+    return { bridgeArt: drawPhaseBridgeArt(scene, PHASE_BRIDGE.x, PHASE_BRIDGE.y, PHASE_BRIDGE.width) };
   }
 
   if (zoneId === 'mech-vault') {

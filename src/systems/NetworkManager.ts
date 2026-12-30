@@ -1,3 +1,4 @@
+import type { ArenaId } from '@shared/arenas';
 import Phaser from 'phaser';
 import {
   PROTOCOL_VERSION,
@@ -182,6 +183,10 @@ export class NetworkManager {
 
   sendSelect(fighter: 'VOLT' | 'TITAN'): void {
     this.send({ t: 'select', fighter });
+  }
+
+  sendArena(arena: ArenaId): void {
+    this.send({ t: 'arena', arena });
   }
 
   sendRuleset(mode: RuleSet): void {

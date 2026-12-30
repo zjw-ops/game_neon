@@ -5,6 +5,12 @@
 
 export type FighterKind = 'VOLT' | 'TITAN';
 
+export const VIEWPORT = { width: 1280, height: 720 } as const;
+export const MAP_WIDTH_MULTIPLIER = 1.2;
+const DODGE_DISTANCE_MULTIPLIER = 1.4;
+const ARENA_WIDTH = VIEWPORT.width * MAP_WIDTH_MULTIPLIER;
+const ARENA_EDGE_MARGIN = 90 * MAP_WIDTH_MULTIPLIER;
+
 export interface AttackConfig {
   /** 前摇（秒） */
   windup: number;
@@ -42,8 +48,8 @@ export interface FighterStats {
   attackSpeed: number;
   /** 常驻伤害减免比例 (0~1)，与格挡减免叠乘 */
   damageReduction: number;
-  /** 格挡伤害减免比例 (0~1) */
-  blockReduction: number;
+  /** 格挡盾牌的中心偏移和半径（世界像素）。 */
+  guard: { offsetX: number; offsetY: number; radiusX: number; radiusY: number };
   /** 轻攻击第一、二段的水平击退倍率。 */
   lightOpenerKnockbackMul: number;
   /** 每次攻击附加的水平击退距离，以受击者身位为单位。 */
@@ -61,12 +67,12 @@ export const FIGHTER_STATS: Record<FighterKind, FighterStats> = {
     jumpVelocity: -780,
     bodyWidth: 46,
     bodyHeight: 104,
-    dodgeSpeed: 620,
+    dodgeSpeed: 620 * DODGE_DISTANCE_MULTIPLIER,
     dodgeDuration: 0.22,
     dodgeCooldown: 1.8,
     attackSpeed: 1,
     damageReduction: 0,
-    blockReduction: 0.75,
+    guard: { offsetX: 39, offsetY: -69, radiusX: 21, radiusY: 38 },
     lightOpenerKnockbackMul: 1,
     bonusKnockbackBodyWidths: 0,
     comboWindow: 0.3,
@@ -79,12 +85,12 @@ export const FIGHTER_STATS: Record<FighterKind, FighterStats> = {
     jumpVelocity: -720,
     bodyWidth: 62,
     bodyHeight: 124,
-    dodgeSpeed: 540,
+    dodgeSpeed: 540 * DODGE_DISTANCE_MULTIPLIER,
     dodgeDuration: 0.24,
     dodgeCooldown: 2.2,
     attackSpeed: 1,
     damageReduction: 0,
-    blockReduction: 0.75,
+    guard: { offsetX: 49, offsetY: -79, radiusX: 27.56, radiusY: 45.58 },
     lightOpenerKnockbackMul: 0,
     bonusKnockbackBodyWidths: 0.5,
     comboWindow: 0.34,
@@ -109,13 +115,14 @@ export const COMBAT = {
   blockCooldown: 0.45,
   /** 连击统计窗口（毫秒）：客户端实时 HUD 与服务器结算共用 */
   comboWindowMs: 1500,
-  /** 格挡时击退衰减 */
-  blockKnockbackMul: 0.25,
+  /** 命中后水平击退距离的全局倍率。 */
+  knockbackDistanceMultiplier: 2,
+  /** 格挡时保留的直击水平位移比例。 */
+  blockKnockbackMul: 0.75,
   /** 终结技与重击的水平击退距离按受击者身体宽度计算。 */
   strongKnockbackBodyWidths: 1,
   /** 轻攻击第三段终结技倍率 */
   comboStage3DamageMul: 1.4,
-  comboStage3KnockbackMul: 1.5,
 } as const;
 
 export const FIGHTER_LABEL: Record<FighterKind, string> = {
@@ -126,13 +133,13 @@ export const FIGHTER_LABEL: Record<FighterKind, string> = {
 /** 竞技场与模拟常量（服务器权威） */
 export const ARENA = {
   /** 逻辑分辨率 */
-  width: 1280,
-  height: 720,
+  width: ARENA_WIDTH,
+  height: VIEWPORT.height,
   /** 地面线（角色脚底 y） */
   groundY: 620,
   /** 有效战斗边界 */
-  leftBound: 90,
-  rightBound: 1190,
+  leftBound: ARENA_EDGE_MARGIN,
+  rightBound: ARENA_WIDTH - ARENA_EDGE_MARGIN,
   /** 重力 (px/s^2) */
   gravity: 2400,
   /** 水平加速度 (px/s^2) */
@@ -141,8 +148,8 @@ export const ARENA = {
   friction: 3000,
   /** 出生点（左右对称） */
   spawn: {
-    0: 380,
-    1: 900,
+    0: ARENA_WIDTH / 2 - 260,
+    1: ARENA_WIDTH / 2 + 260,
   },
 } as const;
 

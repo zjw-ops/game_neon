@@ -57,6 +57,7 @@ export default class ConnectScene extends Phaser.Scene {
   private inviteCode = '';
   private codeInput = '';
   private submitting = false;
+  private quickJoining = false;
   private joinIntent: JoinIntent = 'quick';
   private joinCode = '';
   private quickRetries = 0;
@@ -91,6 +92,7 @@ export default class ConnectScene extends Phaser.Scene {
     this.step = 'menu';
     this.cursor = 0;
     this.submitting = false;
+    this.quickJoining = false;
     this.quickRetries = 0;
     this.rooms = [];
     this.actions = [];
@@ -558,18 +560,30 @@ export default class ConnectScene extends Phaser.Scene {
     }
   }
 
-  private quickJoin(): void {
-    if (this.submitting) return;
+  private async quickJoin(): Promise<void> {
+    if (this.submitting || this.quickJoining) return;
     if (this.inviteCode) {
       this.joinRoom(this.inviteCode, 'code');
       return;
     }
+    this.quickJoining = true;
+    // 快速加入不能依赖 2.5 秒轮询缓存，否则同时点击的两名玩家会彼此看不到并创建两个房间。
+    await this.refreshRooms();
+    if (!this.alive) {
+      this.quickJoining = false;
+      return;
+    }
     const open = this.rooms.find((room) => room.mode === this.mode && room.joinable && room.phase === 'LOBBY');
     if (open) {
+      this.quickJoining = false;
       this.joinRoom(open.code, 'quick');
       return;
     }
-    this.joinRoom(this.generateRoomCode(), 'quick');
+    // 没有现成房间时，同时加入的玩家都先尝试同一个快速匹配房间，避免随机房码竞态。
+    const quickCode = this.mode === 'FULL' ? 'QUICKF' : 'QUICKC';
+    const matchingRoom = this.rooms.find((room) => room.code === quickCode);
+    this.quickJoining = false;
+    this.joinRoom(matchingRoom ? this.generateRoomCode() : quickCode, 'quick');
   }
 
   private createRoom(): void {
@@ -646,9 +660,7 @@ export default class ConnectScene extends Phaser.Scene {
       this.errorText.setText('房间刚好满了，正在寻找其他房间…').setColor('#F5C451');
       this.time.delayedCall(260, () => {
         if (!this.alive) return;
-        void this.refreshRooms().then(() => {
-          if (this.alive && !this.submitting) this.quickJoin();
-        });
+        if (!this.submitting) void this.quickJoin();
       });
     }
     this.renderActions();

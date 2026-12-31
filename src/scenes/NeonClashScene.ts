@@ -206,7 +206,8 @@ export default class NeonClashScene extends Phaser.Scene {
 
     const me = snapshot.players.find((p) => p.id === network.playerId);
     const opponent = snapshot.players.find((p) => p.id !== network.playerId);
-    const fighting = snapshot.phase === 'COMBAT' || snapshot.phase === 'COUNTDOWN';
+    // 倒计时期间服务器不接收移动/动作；本地预测也必须保持静止，避免带着位置误差开赛。
+    const fighting = snapshot.phase === 'COMBAT';
 
     if (me) {
       const locked = me.state === 'HIT' || me.state === 'DEAD';

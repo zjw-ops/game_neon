@@ -1425,10 +1425,6 @@ export default class CrystalHuntScene extends Phaser.Scene {
       this.scene.start('FullMatchScene');
       return;
     }
-    if (this.completed) {
-      this.scene.start('MainMenuScene');
-      return;
-    }
     this.scene.start('ExploreProfileScene');
   };
 }

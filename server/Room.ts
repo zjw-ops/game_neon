@@ -371,8 +371,10 @@ export class Room {
     this.roundTime = ROUND_TIME;
     for (const p of this.players) {
       p.ready = false;
-      p.tempLevels = emptyLevels();
-      if (clearExplore) p.explore = null;
+      if (clearExplore) {
+        p.tempLevels = emptyLevels();
+        p.explore = null;
+      }
       p.combat = createCombat();
       this.refreshPlayerStats(p);
     }

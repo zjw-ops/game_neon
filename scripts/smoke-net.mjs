@@ -305,11 +305,11 @@ async function main() {
   c.ws.send(JSON.stringify({ t: 'reset' }));
   await wait(200);
   check(
-    '结算后可返回准备阶段（保留探索、清空本场强化）',
+    '结算后可返回整备（保留探索与本场强化）',
     c.latest?.phase === 'LOBBY' &&
       meOf(c)?.explore?.score === 1820 &&
-      meOf(c)?.tempLevels?.hp === 0 &&
-      meOf(c)?.maxHp === 100,
+      meOf(c)?.tempLevels?.hp === 2 &&
+      meOf(c)?.maxHp === 120,
     JSON.stringify({ phase: c.latest?.phase, temp: meOf(c)?.tempLevels, hp: meOf(c)?.maxHp }),
   );
   c.ws.close();

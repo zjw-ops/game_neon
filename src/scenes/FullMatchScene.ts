@@ -308,7 +308,13 @@ export default class FullMatchScene extends Phaser.Scene {
         .setText(opponent?.ready ? '双方就绪，准备进入竞技场！' : '已准备，等待对手完成探索与整备…')
         .setColor(opponent?.ready ? '#F5C451' : '#65E6A5');
     } else if (!opponent) {
-      this.hintText.setText('等待第二名玩家加入房间…（按 ENTER 可先开始探索）').setColor('#C6D2DF');
+      this.hintText
+        .setText(
+          me.explore || session.report
+            ? '等待第二名玩家加入房间…（已保留本场探索与强化）'
+            : '等待第二名玩家加入房间…（按 ENTER 可先开始探索）',
+        )
+        .setColor('#C6D2DF');
     } else if (!opponent.explore) {
       this.hintText.setText('按 SPACE 准备就绪（对手仍在探索中）').setColor('#C6D2DF');
     } else {

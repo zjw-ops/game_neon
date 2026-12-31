@@ -76,7 +76,7 @@ export class CombatHUD {
         .text(sx(20), 46, '', { ...textStyle(11, '#AEBBCB'), letterSpacing: 2 })
         .setOrigin(startOrigin, 0.5);
       const hpText = scene.add
-        .text(sx(20), 23, '', textStyle(18, accentHex, true))
+        .text(sx(w - 20), 23, '', textStyle(18, accentHex, true))
         .setFontFamily(MONO_FONT)
         .setOrigin(endOrigin, 0.5);
 

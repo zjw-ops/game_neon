@@ -200,7 +200,7 @@ export default class TrainingScene extends Phaser.Scene {
     }
     this.updateMetrics();
 
-    const damageText = hit.blocked ? `格挡 ${hit.damage}` : String(hit.damage);
+    const damageText = hit.blocked ? '格挡' : String(hit.damage);
     const color = hit.blocked ? '#79ebff' : hit.heavy ? '#f5c451' : '#f4f7ff';
     const label = this.add.text(hit.x, hit.y - 42, damageText, {
       ...textStyle(hit.heavy && !hit.blocked ? 34 : 26, color, true),

@@ -37,6 +37,26 @@ const SHELL = {
 
 type Shell = Record<keyof typeof SHELL.VOLT, number>;
 type Node = Phaser.GameObjects.Container;
+
+/** VOLT 使用 gpt-image-2 生成的精灵图集；TITAN 与所有战斗特效仍由代码绘制。 */
+const VOLT_SHEET = 'volt_sheet';
+const VOLT_SHEET_SCALE = 0.42;
+const VOLT_ORIGIN_X = 176 / 512;
+const VOLT_ORIGIN_Y = 480 / 512;
+const VOLT_FRAME = {
+  idle: [0, 1],
+  run: [2, 3, 4, 5],
+  jump: 6,
+  fall: 7,
+  light: [8, 9, 10],
+  heavyWindup: 11,
+  heavyStrike: 12,
+  heavyFollow: 13,
+  dodge: [14, 15],
+  guard: 16,
+  hurt: 17,
+  defeat: [18, 19],
+} as const;
 interface Leg { upper: Node; lower: Node; boot: Node }
 interface Arm { upper: Node; lower: Node; hand: Node }
 interface Pose {
@@ -129,6 +149,8 @@ export default class FighterRig {
   private facing: 1 | -1 = 1;
   private anchor: Point = [0, 0];
   private samples: BladeSample[] = [];
+  private sprite: Phaser.GameObjects.Sprite | null = null;
+  private strideSprite = 0;
 
   constructor(private readonly scene: Phaser.Scene, private fighter: FighterKind, x: number, y: number, depth = 10) {
     this.root = scene.add.container(x, y).setDepth(depth);
@@ -140,6 +162,7 @@ export default class FighterRig {
   get currentFighter(): FighterKind { return this.fighter; }
   private get heavy(): boolean { return this.fighter === 'TITAN'; }
   private get shell(): Shell { return SHELL[this.fighter]; }
+  private get spriteMode(): boolean { return this.fighter === 'VOLT' && this.scene.textures.exists(VOLT_SHEET); }
 
   setFighter(fighter: FighterKind): void {
     if (fighter === this.fighter) return;
@@ -171,11 +194,21 @@ export default class FighterRig {
 
   private build(): void {
     this.root.removeAll(true);
+    this.sprite = null;
     this.shadow = this.scene.add.graphics();
     this.shadow.fillStyle(0x03050b, 0.28).fillEllipse(0, 1, this.heavy ? 71 : 59, 13);
     this.shadow.fillStyle(0x03050b, 0.43).fillEllipse(0, 0, this.heavy ? 55 : 44, 7);
     this.body = this.scene.add.container();
     this.root.add([this.shadow, this.body]);
+    if (this.spriteMode) {
+      this.guardEmitter = null;
+      this.sprite = this.scene.add
+        .sprite(0, 0, VOLT_SHEET, VOLT_FRAME.idle[0])
+        .setOrigin(VOLT_ORIGIN_X, VOLT_ORIGIN_Y)
+        .setScale(VOLT_SHEET_SCALE);
+      this.body.add(this.sprite);
+      return;
+    }
     this.rearLeg = this.buildLeg(true);
     this.rearArm = this.buildArm(true);
     this.guardEmitter = null;
@@ -541,6 +574,10 @@ export default class FighterRig {
 
   update(time: number, dtMs: number, f: RigFrame): void {
     this.setFighter(f.fighter);
+    if (this.spriteMode) {
+      this.updateSprite(time, dtMs, f);
+      return;
+    }
     if (f.facing !== this.facing || Math.hypot(f.x-this.root.x,f.y-this.root.y) > 120) this.samples.length = 0;
     this.facing = f.facing;
     const scale = (f.scale ?? 1) * this.shell.scale;
@@ -575,6 +612,49 @@ export default class FighterRig {
     this.anchor = bladePoint(0);
     this.updateTrail(time,f,bladePoint(this.heavy?19:14),bladePoint(this.shell.blade));
     this.updateGuard(f,scale);
+  }
+
+  private updateSprite(time: number, dtMs: number, f: RigFrame): void {
+    const dt = clamp(dtMs, 0, 50) / 1000;
+    const scale = (f.scale ?? 1) * this.shell.scale;
+    this.root.setPosition(f.x, f.y).setScale(f.facing * scale, scale);
+    this.facing = f.facing;
+    this.sprite?.setFrame(this.spriteFrame(time, dt, f));
+    const opacity = f.alpha ?? 1;
+    const flicker = f.state === 'DEAD' ? 0.8 : f.invulnerable ? 0.74 + 0.16 * Math.sin(time * 0.045) : 1;
+    this.body.setAlpha(opacity * flicker);
+    this.shadow.setAlpha(f.grounded ? opacity : 0).setX(0);
+    const guarding = f.state === 'BLOCK' && f.grounded;
+    this.guardEmitter = guarding ? [28, -68] : null;
+    // 刀光/剑气等斩击特效由场景的 BattleEffects 在判定帧生成，这里只保留近似武器锚点。
+    this.trail.clear();
+    this.samples.length = 0;
+    this.anchor = [f.x + f.facing * 24 * scale, f.y - 68 * scale];
+    this.updateGuard(f, scale);
+  }
+
+  private spriteFrame(time: number, dt: number, f: RigFrame): number {
+    const F = VOLT_FRAME;
+    if (f.state === 'DEAD') return f.stateTime < 0.16 ? F.defeat[0] : F.defeat[1];
+    if (f.state === 'HIT') return F.hurt;
+    if (f.state === 'BLOCK') return F.guard;
+    if (f.state === 'DODGE') {
+      const t = f.stateTime / FIGHTER_STATS[f.fighter].dodgeDuration;
+      return t < 0.55 ? F.dodge[0] : F.dodge[1];
+    }
+    if (f.attack) {
+      if (f.attack.kind === 'HEAVY') {
+        return f.attack.phase === 'WINDUP' ? F.heavyWindup : f.attack.phase === 'ACTIVE' ? F.heavyStrike : F.heavyFollow;
+      }
+      return f.attack.phase === 'WINDUP' ? F.light[0] : f.attack.phase === 'ACTIVE' ? F.light[1] : F.light[2];
+    }
+    if (!f.grounded || f.state === 'JUMP') return f.vy < 0 ? F.jump : F.fall;
+    if (f.state === 'MOVE' && Math.abs(f.vx) > 12) {
+      this.strideSprite = (this.strideSprite + (Math.abs(f.vx) * dt) / 97) % 1;
+      return F.run[Math.floor(this.strideSprite * F.run.length) % F.run.length];
+    }
+    this.strideSprite = 0;
+    return F.idle[Math.floor(time / 420) % F.idle.length];
   }
 
   private updateTrail(time: number, f: RigFrame, base: Point, tip: Point): void {

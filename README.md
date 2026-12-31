@@ -678,7 +678,7 @@ HEAVY BLADE
 
 避免出现攻击动画、移动动画和受击动画同时冲突的问题。
 
-当前实现：角色动画由 `src/art/FighterRig.ts` 纯代码矢量骨架绘制（非精灵图），直接读取快照中的 `state / attack(phase, stage) / stateTime / attackSpeed` 按阶段权重插值计算关节姿态，保证两端动作与服务器判定严格同步。VOLT 为青蓝能量刃轻装造型，TITAN 为紫甲双角重剑造型；大厅与角色选择界面的角色预览同样使用该骨架。
+当前实现：角色动画统一由 `src/art/FighterRig.ts` 按快照中的 `state / attack(phase, stage) / stateTime / attackSpeed` 驱动，保证两端动作与服务器判定严格同步。VOLT 使用 `gpt-image-2` 生成的 20 帧精灵图集（`public/assets/characters/volt/volt_sheet.png`，5×4 布局、每帧 512×512，由 `BootScene` 预加载），按状态映射 Idle / Run / Jump / Fall / 轻斩三段 / 重斩三段 / 闪避 / 格挡 / 受击 / 倒地；TITAN 仍为纯代码矢量骨架（按阶段权重插值关节姿态）。大厅、角色选择与探索界面的角色预览同样复用该实现。
 
 ---
 
@@ -1109,7 +1109,7 @@ art.md §13「第一阶段验收目标」对应的可运行切片，入口：主
 
 - 一个完整的 ENERGY LAB 实验室场景（Tiled JSON 地图，44×12 tile，64×64）。
 - 一套可拼接地板与墙体 tileset（[public/assets/tilesets/lab_tiles.png](public/assets/tilesets/lab_tiles.png)，27 个 tile，**32-bit / Hi-Bit 像素绘制**：像素阶梯倒角金属、网格/能源地板、观察窗、通风口、双开自动门、法兰管道、壁灯、顶部桁架）。
-- 一个 VOLT 角色：**不使用精灵图**，由 [src/art/VoltRig.ts](src/art/VoltRig.ts) 用代码实时绘制分层矢量骨架，并按运动状态实时计算关节角度（Idle / Run / Jump / Fall / 轻斩 / 重斩）。
+- 一个 VOLT 角色：使用 `gpt-image-2` 生成的精灵图集（白/银竖发、青色长围巾、白+钢蓝分段装甲、青色能量武士刀），由 [src/art/FighterRig.ts](src/art/FighterRig.ts) 按运动状态切换帧（Idle / Run / Jump / Fall / 轻斩 / 重斩 / 闪避 / 格挡 / 受击 / 倒地），[src/art/VoltRig.ts](src/art/VoltRig.ts) 负责切片的攻击时序。
 - 刀光与剑气特效：[src/art/SliceFx.ts](src/art/SliceFx.ts) 代码实时绘制——轻斩月牙弧 + 方向性线条 + 菱形火花、重斩月牙剑气波投射物、刀刃拖尾。
 - 一个蓝色能源晶块收集物（AI 生成图抠像）。
 - 一套基础 UI（[src/ui/SliceHud.ts](src/ui/SliceHud.ts)）。
@@ -1121,7 +1121,7 @@ art.md §13「第一阶段验收目标」对应的可运行切片，入口：主
 
 ### 素材管线
 
-晶块仍使用 `assets_src/ai/` 原图抠像（原图不参与运行时）；瓦片与三层视差背景已改为**纯程序化像素绘制**，不依赖 AI 位图，处理后统一输出到 `public/assets/`。角色、刀光/剑气、晶块收集特效与实验室装饰仍由游戏代码实时绘制：
+晶块仍使用 `assets_src/ai/` 原图抠像（原图不参与运行时）；瓦片与三层视差背景已改为**纯程序化像素绘制**，不依赖 AI 位图，处理后统一输出到 `public/assets/`。VOLT 角色使用 `gpt-image-2` 生成的精灵图集（洋红背景抠像、连通域拆帧、脚底基线与身体中轴对齐后拼成 5×4 图集，元数据见 `public/assets/characters/volt/volt_sheet.json`）；刀光/剑气、晶块收集特效与实验室装饰仍由游戏代码实时绘制：
 
 > 这里的 **32-bit / Hi-Bit 像素风**指高色深、精细材质色阶与现代几何造型的像素环境，不是 art.md 禁止的低分辨率 8/16-bit 风格；素材继续严格使用 art.md §2 色板、左上受光、切角几何与克制霓虹原则。
 
@@ -1142,8 +1142,8 @@ node scripts/build-art-slice.mjs
 ### 当前限制
 
 - 环境采用「32-bit 像素瓦片/视差背景 + 矢量角色/特效/装饰」混合方案；环境贴图与离屏 Canvas 拼接单独使用 `NEAREST` 过滤，视差滚动取整；全局 `pixelArt` 保持 `false`，避免矢量角色与刀光出现取整抖动。探索与竞技场改用宽幅背景条，修复旧版从 720p 原图顶部只裁出空天空的问题。
-- VOLT 已实现 Idle / Run / Jump / Fall / 轻斩 / 重斩，闪避、格挡、受击、倒地动作属于后续里程碑。
-- 早期切片遗留的 `public/assets/characters/`、`public/assets/environments/`、`public/assets/vfx/` 图片已不再被 `ArtSliceScene` 引用。
+- VOLT 已实现 Idle / Run / Jump / Fall / 轻斩 / 重斩 / 闪避 / 格挡 / 受击 / 倒地全部 20 帧动作；TITAN 仍使用代码骨架。
+- 早期切片遗留的 `public/assets/environments/`、`public/assets/vfx/` 图片已删除（代码不引用，效果由 `LabProps.ts` / 晶块收集特效代码绘制）。
 
 ---
 
@@ -1162,7 +1162,7 @@ node scripts/build-art-slice.mjs
 | UI   | Phaser 画布场景 UI（房间入口、局内强化面板全部在画布内绘制） |
 | 本地存档 | LocalStorage(玩家名、探索最佳分数/时间、累计拾取数量等成绩记录；**不保存晶块库存或永久升级等级**) |
 | 音效   | WebAudio 程序化合成音效(无外部音频资源,带限频与静音持久化) |
-| 美术素材 | 程序化 32-bit 像素环境（tileset、视差背景）+ AI 抠像晶块 + 代码矢量绘制（角色、刀光/剑气、特效、装饰） |
+| 美术素材 | 程序化 32-bit 像素环境（tileset、视差背景）+ AI 抠像晶块 + gpt-image-2 精灵图集（VOLT）+ 代码矢量绘制（TITAN、刀光/剑气、特效、装饰） |
 
 ## 12.2 项目结构(实际)
 
@@ -1195,9 +1195,9 @@ game_neon/
 │   │   ├── CrystalHuntScene.ts # 五区探索、谜题、计分、局内二选一强化与结算
 │   │   └── ArtSliceScene.ts # 美术垂直切片(art.md §13 第一阶段验收目标)
 │   ├── art/
-│   │   ├── FighterRig.ts    # VOLT / TITAN 通用代码骨骼与全状态动画(战斗/探索/大厅/预览共用)
+│   │   ├── FighterRig.ts    # VOLT 精灵图集 / TITAN 代码骨骼与全状态动画(战斗/探索/大厅/预览共用)
 │   │   ├── BattleEffects.ts # 刀光/剑气/火花/护盾/残影特效池(常驻 Graphics 绘制)
-│   │   ├── VoltRig.ts       # VOLT 程序化骨架(ArtSlice 使用)
+│   │   ├── VoltRig.ts       # ArtSlice 的 VOLT 封装(攻击时序与斩击特效)
 │   │   ├── SliceFx.ts       # 切片刀光/剑气/晶块收集特效
 │   │   └── LabProps.ts      # 能源罐/核心/实验台/控制台等程序化装饰
 │   ├── systems/

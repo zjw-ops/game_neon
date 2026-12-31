@@ -1,29 +1,78 @@
 {
   "image": "characters/volt/volt_sheet.png",
-  "frameWidth": 192,
-  "frameHeight": 160,
-  "baselineY": 152,
-  "scale": 0.2769857433808554,
+  "frameWidth": 512,
+  "frameHeight": 512,
+  "columns": 5,
+  "rows": 4,
+  "pivotX": 176,
+  "baselineY": 480,
+  "displayScale": 0.42,
   "frames": {
-    "run": [
+    "idle": [
       0,
-      1,
+      1
+    ],
+    "run": [
       2,
       3,
       4,
       5
     ],
-    "idle": [
-      6,
+    "jump": [
+      6
+    ],
+    "fall": [
       7
     ],
-    "jump": [
+    "light": [
       8,
       9,
       10
     ],
-    "fall": [
+    "heavyWindup": [
       11
+    ],
+    "heavyStrike": [
+      12
+    ],
+    "heavyFollow": [
+      13
+    ],
+    "dodge": [
+      14,
+      15
+    ],
+    "guard": [
+      16
+    ],
+    "hurt": [
+      17
+    ],
+    "defeat": [
+      18,
+      19
     ]
-  }
+  },
+  "names": [
+    "idle_0",
+    "idle_1",
+    "run_0",
+    "run_1",
+    "run_2",
+    "run_3",
+    "jump_0",
+    "fall_0",
+    "light_windup",
+    "light_active",
+    "light_recovery",
+    "heavy_windup",
+    "heavy_strike",
+    "heavy_follow",
+    "dodge_0",
+    "dodge_1",
+    "guard_0",
+    "hurt_0",
+    "defeat_0",
+    "defeat_1"
+  ]
 }

@@ -32,7 +32,7 @@ interface SlotTrack {
 
 /**
  * NEON CLASH 竞技场（MILESTONE 07 POLISH）。
- * 角色使用纯代码矢量骨架 FighterRig（按状态机姿态驱动，非精灵图）；
+ * 角色由 FighterRig 按状态机驱动：VOLT 使用 gpt-image-2 生成的精灵图集，TITAN 使用纯代码矢量骨架；
  * 刀光 / 剑气 / 火花 / 护盾特效由 BattleEffects 统一在 Graphics 上批量绘制。
  */
 export default class NeonClashScene extends Phaser.Scene {

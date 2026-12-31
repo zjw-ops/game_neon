@@ -600,7 +600,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
       EXPLORATION_LAYOUT[ZONES[this.currentZoneIndex].id].startX + 100,
       EXPLORATION_LAYOUT[ZONES[this.currentZoneIndex].id].endX - 130,
     );
-    // 物理体沿用原尺寸与偏移，视觉由代码骨骼 FighterRig 绘制（不使用角色精灵图）
+    // 物理体沿用原尺寸与偏移，视觉由 FighterRig 绘制（VOLT 精灵图集 / TITAN 代码骨架）
     this.player = this.physics.add.sprite(spawnX, EXPLORATION_TUNING.groundY - 70, BODY_TEXTURE[this.fighter]);
     this.player.setOrigin(BODY_ORIGIN[this.fighter].x, BODY_ORIGIN[this.fighter].y).setDepth(PLAYER_DEPTH).setVisible(false);
     this.player.setCollideWorldBounds(true);

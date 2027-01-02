@@ -51,7 +51,7 @@ npm run server
 npm run typecheck
 node scripts/smoke-net.mjs   # 需先启动服务器
 
-# 重建环境像素贴图与美术垂直切片素材(输出到 public/assets)
+# 重建美术垂直切片素材(晶块、近景剪影、tileset、Tiled 地图，输出到 public/assets)
 node scripts/build-art-slice.mjs
 ```
 
@@ -678,7 +678,7 @@ HEAVY BLADE
 
 避免出现攻击动画、移动动画和受击动画同时冲突的问题。
 
-当前实现：角色动画统一由 `src/art/FighterRig.ts` 按快照中的 `state / attack(phase, stage) / stateTime / attackSpeed` 驱动，保证两端动作与服务器判定严格同步。VOLT 使用 `gpt-image-2` 生成的 20 帧精灵图集（`public/assets/characters/volt/volt_sheet.png`，5×4 布局、每帧 512×512，由 `BootScene` 预加载），按状态映射 Idle / Run / Jump / Fall / 轻斩三段 / 重斩三段 / 闪避 / 格挡 / 受击 / 倒地；TITAN 仍为纯代码矢量骨架（按阶段权重插值关节姿态）。大厅、角色选择与探索界面的角色预览同样复用该实现。
+当前实现：角色动画统一由 `src/art/FighterRig.ts` 按快照中的 `state / attack(phase, stage) / stateTime / attackSpeed` 驱动，保证两端动作与服务器判定严格同步。VOLT 与 TITAN 均使用 `gpt-image-2` 生成的 20 帧精灵图集（`public/assets/characters/volt/volt_sheet.png`、`public/assets/characters/titan/titan_sheet.png`，5×4 布局、每帧 512×512，由 `BootScene` 预加载），按状态映射 Idle / Run / Jump / Fall / 轻斩三段 / 重斩三段 / 闪避 / 格挡 / 受击 / 倒地；若纹理缺失则回退到原有代码骨架。刀光、剑气、护盾等战斗特效仍由代码实时绘制。大厅、角色选择与探索界面的角色预览同样复用该实现。
 
 ---
 
@@ -1109,21 +1109,24 @@ art.md §13「第一阶段验收目标」对应的可运行切片，入口：主
 
 - 一个完整的 ENERGY LAB 实验室场景（Tiled JSON 地图，44×12 tile，64×64）。
 - 一套可拼接地板与墙体 tileset（[public/assets/tilesets/lab_tiles.png](public/assets/tilesets/lab_tiles.png)，27 个 tile，**32-bit / Hi-Bit 像素绘制**：像素阶梯倒角金属、网格/能源地板、观察窗、通风口、双开自动门、法兰管道、壁灯、顶部桁架）。
-- 一个 VOLT 角色：使用 `gpt-image-2` 生成的精灵图集（白/银竖发、青色长围巾、白+钢蓝分段装甲、青色能量武士刀），由 [src/art/FighterRig.ts](src/art/FighterRig.ts) 按运动状态切换帧（Idle / Run / Jump / Fall / 轻斩 / 重斩 / 闪避 / 格挡 / 受击 / 倒地），[src/art/VoltRig.ts](src/art/VoltRig.ts) 负责切片的攻击时序。
+- 两个角色：VOLT（白/银竖发、青色长围巾、白+钢蓝分段装甲、青色能量武士刀）与 TITAN（紫甲重装、紫色能量巨剑）均使用 `gpt-image-2` 生成的 20 帧精灵图集，由 [src/art/FighterRig.ts](src/art/FighterRig.ts) 按运动状态切换帧（Idle / Run / Jump / Fall / 轻斩 / 重斩 / 闪避 / 格挡 / 受击 / 倒地），[src/art/VoltRig.ts](src/art/VoltRig.ts) 负责切片的攻击时序。
 - 刀光与剑气特效：[src/art/SliceFx.ts](src/art/SliceFx.ts) 代码实时绘制——轻斩月牙弧 + 方向性线条 + 菱形火花、重斩月牙剑气波投射物、刀刃拖尾。
 - 一个蓝色能源晶块收集物（AI 生成图抠像）。
 - 一套基础 UI（[src/ui/SliceHud.ts](src/ui/SliceHud.ts)）。
 - 一套晶块收集特效（代码绘制：高亮 → 几何碎片向中心聚集 → 环形能量反馈 → 白色核心菱形闪光 + UI 反馈）。
-- 实验室装饰（能源罐、能源核心、实验台、控制面板）由 [src/art/LabProps.ts](src/art/LabProps.ts) 代码绘制，并带脉动光效。
-- 三层视差（远景 / 中景 / 近景）+ 地图图层 BackDecoration / Ground / Collision / Objects / Foreground / VFX。
+- 实验室背景使用 `gpt-image-2` 重绘的 ENERGY LAB 横幅（`public/assets/environments/energy-lab.png`）；地面、碰撞、前景剪影与晶块保留 Tiled 地图图层（BackDecoration 像素墙层已隐藏）。
 
 操作：`A / D` 或 `← / →` 移动，`W / 空格 / ↑` 跳跃，`J` 轻斩，`K` 重斩（释放剑气波），`R` 重置场景，`ESC` 返回主菜单。
 
 ### 素材管线
 
-晶块仍使用 `assets_src/ai/` 原图抠像（原图不参与运行时）；瓦片与三层视差背景已改为**纯程序化像素绘制**，不依赖 AI 位图，处理后统一输出到 `public/assets/`。VOLT 角色使用 `gpt-image-2` 生成的精灵图集（洋红背景抠像、连通域拆帧、脚底基线与身体中轴对齐后拼成 5×4 图集，元数据见 `public/assets/characters/volt/volt_sheet.json`）；刀光/剑气、晶块收集特效与实验室装饰仍由游戏代码实时绘制：
+晶块仍使用 `assets_src/ai/` 原图抠像（原图不参与运行时）；金属瓦片（地面/平台/门）为程序化像素绘制并输出到 `public/assets/`。角色与地图已用 `gpt-image-2` 统一重绘为**像素风霓虹赛博朋克**素材（art.md 色板、平面化色块、少细节、清晰像素网格 + 克制的像素特效）：
+- 角色：VOLT / TITAN 各一套 20 帧精灵图集（洋红背景抠像、全局连通域拆帧、髋部中轴与脚底基线对齐，逻辑像素 128×128 放大 4 倍成 5×4、每帧 512×512 图集并量化为有限色板，元数据见 `public/assets/characters/{volt,titan}/*_sheet.json`）。
+- 地图：4 张竞技场背景（`public/assets/arenas/{core,abyss,orbit,sunset}.png`）与 5 张探索区域背景（`public/assets/environments/{entry,energy-lab,phase-chamber,mech-vault,core-room}.png`），统一 1536×620，由 2K 原画裁出横幅后降采样到 384×155 逻辑像素再最近邻放大 4 倍并量化为 48 色。
 
-> 这里的 **32-bit / Hi-Bit 像素风**指高色深、精细材质色阶与现代几何造型的像素环境，不是 art.md 禁止的低分辨率 8/16-bit 风格；素材继续严格使用 art.md §2 色板、左上受光、切角几何与克制霓虹原则。
+刀光/剑气、晶块收集特效、地图动态光效（水下光柱/星点/雨丝、核心呼吸光晕）仍由游戏代码实时绘制：
+
+> 角色与地图统一采用**像素风霓虹赛博朋克**：严格使用 art.md §2 色板与克制霓虹原则，平面化硬边色块、少细节、清晰像素网格，并在动作帧与地图中加入克制的像素特效（刀弧、冲刺残影、护盾、雨丝、星点等）。
 
 ```bash
 npm install            # 素材脚本依赖 sharp（devDependency）
@@ -1132,18 +1135,18 @@ node scripts/build-art-slice.mjs
 
 | 脚本                              | 作用                                              |
 | ------------------------------- | ----------------------------------------------- |
-| `scripts/art/common.mjs`        | 品红抠像、碎屑过滤、裁剪、SVG 栅格化、网格拼图                      |
+| `scripts/art/common.mjs`        | 品红抠像、碎屑过滤、裁剪、像素画布落盘                          |
 | `scripts/art/build-objects.mjs` | 晶块（AI 图抠像）                                       |
 | `scripts/art/pixel-canvas.mjs` | 整数像素画布、Bayer 色阶抖动与 2× 最近邻放大工具                       |
-| `scripts/art/build-backgrounds.mjs` | 32-bit 像素远景巨构、透明中景设备、近景剪影条，以及探索/竞技场专用无缝宽幅背景条（`lab_far_strip` / `lab_mid_strip`） |
+| `scripts/art/build-foreground.mjs` | ArtSlice 底部近景剪影条（2560×120 透明 PNG） |
 | `scripts/art/build-tiles.mjs`   | 32-bit 像素模块化 tileset（art.md 色板、左上光照、切角倒角与功能性能量线）      |
 | `scripts/art/build-map.mjs`     | 生成 Tiled JSON 地图 `public/assets/maps/energy_lab.json` |
 
 ### 当前限制
 
-- 环境采用「32-bit 像素瓦片/视差背景 + 矢量角色/特效/装饰」混合方案；环境贴图与离屏 Canvas 拼接单独使用 `NEAREST` 过滤，视差滚动取整；全局 `pixelArt` 保持 `false`，避免矢量角色与刀光出现取整抖动。探索与竞技场改用宽幅背景条，修复旧版从 720p 原图顶部只裁出空天空的问题。
-- VOLT 已实现 Idle / Run / Jump / Fall / 轻斩 / 重斩 / 闪避 / 格挡 / 受击 / 倒地全部 20 帧动作；TITAN 仍使用代码骨架。
-- 早期切片遗留的 `public/assets/environments/`、`public/assets/vfx/` 图片已删除（代码不引用，效果由 `LabProps.ts` / 晶块收集特效代码绘制）。
+- 环境采用「gpt-image-2 像素风地图背景 + 32-bit 像素金属地面/平台/门瓦片 + 像素风精灵图角色 + 代码特效」混合方案；地图背景、角色图集与像素瓦片均使用 `NEAREST` 过滤保持像素锐利，全局 `pixelArt` 保持 `false`。
+- VOLT 与 TITAN 均已实现 Idle / Run / Jump / Fall / 轻斩 / 重斩 / 闪避 / 格挡 / 受击 / 倒地全部 20 帧动作。
+- 旧的竞技场分层素材（`*-front`、`planet`、`rings`、`ship`、`lantern`、`city-lights-*`、`manta`）、远景/中景像素背景条与 `LabProps.ts` 已被 AI 重绘地图取代并删除。
 
 ---
 
@@ -1162,7 +1165,7 @@ node scripts/build-art-slice.mjs
 | UI   | Phaser 画布场景 UI（房间入口、局内强化面板全部在画布内绘制） |
 | 本地存档 | LocalStorage(玩家名、探索最佳分数/时间、累计拾取数量等成绩记录；**不保存晶块库存或永久升级等级**) |
 | 音效   | WebAudio 程序化合成音效(无外部音频资源,带限频与静音持久化) |
-| 美术素材 | 程序化 32-bit 像素环境（tileset、视差背景）+ AI 抠像晶块 + gpt-image-2 精灵图集（VOLT）+ 代码矢量绘制（TITAN、刀光/剑气、特效、装饰） |
+| 美术素材 | gpt-image-2 重绘地图背景（4 竞技场 + 5 探索区）+ 程序化 32-bit 像素金属瓦片 + AI 抠像晶块 + gpt-image-2 精灵图集（VOLT / TITAN）+ 代码绘制刀光/剑气/动态光效 |
 
 ## 12.2 项目结构(实际)
 
@@ -1195,11 +1198,13 @@ game_neon/
 │   │   ├── CrystalHuntScene.ts # 五区探索、谜题、计分、局内二选一强化与结算
 │   │   └── ArtSliceScene.ts # 美术垂直切片(art.md §13 第一阶段验收目标)
 │   ├── art/
-│   │   ├── FighterRig.ts    # VOLT 精灵图集 / TITAN 代码骨骼与全状态动画(战斗/探索/大厅/预览共用)
+│   │   ├── FighterRig.ts    # VOLT / TITAN 精灵图集与全状态动画(战斗/探索/大厅/预览共用，缺纹理回退代码骨架)
 │   │   ├── BattleEffects.ts # 刀光/剑气/火花/护盾/残影特效池(常驻 Graphics 绘制)
+│   │   ├── ThemedArena.ts   # 4 张 AI 竞技场背景预加载 + 水下/星空/雨丝动态叠加
+│   │   ├── ArenaBackdrop.ts # 竞技场通用舞台层(地面/立柱/边界/暗角)与 NEON CORE 核心呼吸光
+│   │   ├── ZoneEnv.ts       # 探索五区 AI 背景、金属地面/平台/门、终端外壳与提示铭牌
 │   │   ├── VoltRig.ts       # ArtSlice 的 VOLT 封装(攻击时序与斩击特效)
-│   │   ├── SliceFx.ts       # 切片刀光/剑气/晶块收集特效
-│   │   └── LabProps.ts      # 能源罐/核心/实验台/控制台等程序化装饰
+│   │   └── SliceFx.ts       # 切片刀光/剑气/晶块收集特效
 │   ├── systems/
 │   │   ├── NetworkManager.ts# WebSocket 单例
 │   │   ├── InputManager.ts  # 键盘采集(边沿事件 + 110ms 输入缓冲,过滤自动重复)
@@ -1212,11 +1217,14 @@ game_neon/
 │   └── utils/
 │       └── textures.ts      # 程序化占位纹理
 ├── assets_src/ai/           # AI 生成原图(不参与运行时,素材管线输入)
-├── public/assets/           # 运行时素材(ArtSliceScene 实际使用)
-│   ├── tilesets/            # 模块化地板 / 墙体 tileset(32-bit 像素绘制)
-│   ├── maps/                # Tiled JSON 地图
+├── public/assets/           # 运行时素材
+│   ├── characters/          # VOLT / TITAN 精灵图集(gpt-image-2)与帧元数据
+│   ├── arenas/              # 4 张竞技场背景(1536x620，gpt-image-2)
+│   ├── environments/        # 5 张探索区域背景(1536x620，gpt-image-2)
+│   ├── tilesets/            # 模块化地板 / 平台 / 门 tileset(32-bit 像素绘制)
+│   ├── maps/                # Tiled JSON 地图(ArtSlice)
 │   ├── objects/crystals/    # 晶块
-│   └── backgrounds/         # far / middle / foreground 像素视差层与专用背景条
+│   └── backgrounds/         # foreground 像素近景剪影
 ├── scripts/
 │   ├── smoke-net.mjs        # 无浏览器联机冒烟测试
 │   ├── build-art-slice.mjs  # 一键重建美术切片素材

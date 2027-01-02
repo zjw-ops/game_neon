@@ -26,16 +26,10 @@ const T = {
 
 export function preloadIndustrialAssets(scene: Phaser.Scene): void {
   if (!scene.textures.exists('lab_tiles')) scene.load.image('lab_tiles', 'assets/tilesets/lab_tiles.png');
-  if (!scene.textures.exists('lab_far')) scene.load.image('lab_far', 'assets/backgrounds/far/lab_far.png');
-  if (!scene.textures.exists('lab_mid')) scene.load.image('lab_mid', 'assets/backgrounds/middle/lab_mid.png');
-  if (!scene.textures.exists('lab_far_strip')) scene.load.image('lab_far_strip', 'assets/backgrounds/far/lab_far_strip.png');
-  if (!scene.textures.exists('lab_mid_strip')) scene.load.image('lab_mid_strip', 'assets/backgrounds/middle/lab_mid_strip.png');
 }
 
 export function buildModularTextures(scene: Phaser.Scene): void {
-  for (const key of ['lab_tiles', 'lab_far', 'lab_mid', 'lab_far_strip', 'lab_mid_strip']) {
-    if (scene.textures.exists(key)) scene.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
-  }
+  if (scene.textures.exists('lab_tiles')) scene.textures.get('lab_tiles').setFilter(Phaser.Textures.FilterMode.NEAREST);
   if (scene.textures.exists('mod_floor')) return;
   const img = scene.textures.get('lab_tiles').getSourceImage() as CanvasImageSource;
   const make = (key: string, w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void): void => {
@@ -77,22 +71,6 @@ export function buildModularTextures(scene: Phaser.Scene): void {
   make('mod_platform', 128, 22, (ctx) => {
     drawTileTop(ctx, T.floor_metal_top, 0, 0, 22);
     drawTileTop(ctx, T.floor_metal_top, 64, 0, 22);
-  });
-
-  // 墙面拼块：工业墙板 + 局部灯带 / 窗 / 通风口，克制留白
-  make('mod_wall', 256, 256, (ctx) => {
-    const rows = [
-      [T.wall_panel, T.wall_panel, T.wall_panel_alt, T.wall_panel],
-      [T.wall_panel_alt, T.wall_pipe_h, T.wall_panel, T.wall_light],
-      [T.wall_panel, T.wall_window, T.wall_panel, T.wall_panel_alt],
-      [T.wall_base, T.wall_base, T.wall_base, T.wall_base],
-    ];
-    rows.forEach((row, r) => row.forEach((idx, c) => drawTile(ctx, idx, c * 64, r * 64)));
-  });
-
-  // 天花桁架条带
-  make('mod_ceiling', 256, 64, (ctx) => {
-    for (let c = 0; c < 4; c++) drawTile(ctx, T.ceiling_beam, c * 64, 0);
   });
 
   // 门体单页（左页 / 右页）：从 door_tl 开始的 2×3 门体中切出左右两列

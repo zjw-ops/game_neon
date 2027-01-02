@@ -20,20 +20,6 @@ function poly(g: Phaser.GameObjects.Graphics, color: number, alpha: number, pts:
   g.fillStyle(color, alpha);
   g.fillPoints(pts.map((p) => V(p[0], p[1])), true);
 }
-function ringBand(g: Phaser.GameObjects.Graphics, cx: number, cy: number, rOut: number, rIn: number, sides: number, color: number, rot = 0): void {
-  const outer: Phaser.Math.Vector2[] = [];
-  const inner: Phaser.Math.Vector2[] = [];
-  for (let i = 0; i < sides; i++) {
-    const a = rot + (i / sides) * Math.PI * 2;
-    outer.push(V(cx + Math.cos(a) * rOut, cy + Math.sin(a) * rOut));
-    inner.push(V(cx + Math.cos(a) * rIn, cy + Math.sin(a) * rIn));
-  }
-  g.fillStyle(color, 1);
-  g.fillPoints(outer, true);
-  g.fillStyle(0x101a28, 1);
-  g.fillPoints(inner, true);
-}
-
 export interface ArenaBackdropHandle {
   update(time: number): void;
   destroy(): void;
@@ -97,103 +83,34 @@ export function buildArena(scene: Phaser.Scene, id: ArenaId): ArenaBackdropHandl
 
 function buildNeonCoreArena(scene: Phaser.Scene): ArenaBackdropHandle {
   const { width, groundY } = ARENA;
-  // FAR 背景
-  const far = scene.add.graphics().setDepth(0);
-  far.fillGradientStyle(0x0b121c, 0x0b121c, 0x132338, 0x132338, 1);
-  far.fillRect(0, -180, width, groundY + 180);
-  const farKey = scene.textures.exists('lab_far_strip') ? 'lab_far_strip' : 'lab_far';
-  scene.add.tileSprite(0, groundY - 250, width, 250, farKey).setOrigin(0, 0).setDepth(0).setAlpha(0.58);
-  if (scene.textures.exists('lab_mid_strip')) {
-    scene.add.tileSprite(0, groundY - 236, width, 240, 'lab_mid_strip').setOrigin(0, 0).setDepth(1).setAlpha(0.26);
-  }
-
-  // MID：大厅墙体与反应炉核心装置
-  const mid = scene.add.graphics().setDepth(2);
-  if (scene.textures.exists('mod_wall')) {
-    scene.add.tileSprite(0, groundY - 256, width, 256, 'mod_wall').setOrigin(0, 0).setDepth(1).setAlpha(0.26);
-  }
-  if (scene.textures.exists('mod_ceiling')) {
-    scene.add.tileSprite(0, 0, width, 64, 'mod_ceiling').setOrigin(0, 0).setDepth(3).setAlpha(0.85);
-  }
-
+  // 背景使用 gpt-image-2 重绘的 NEON CORE 反应炉大厅，动态光效叠加在 AI 背景之上
+  scene.textures.get('arena-core').setFilter(Phaser.Textures.FilterMode.NEAREST);
+  const base = scene.add.image(0, 0, 'arena-core').setOrigin(0).setDepth(0);
   const cx = width / 2;
-  const cy = groundY - 215;
-
-  // 背景中央柔光池（集中在反应炉周围，地面保持暗净）
-  mid.fillStyle(ART.voltBlue, 0.05);
-  mid.fillEllipse(cx, cy, 680, 460);
-  mid.fillStyle(ART.titanPurple, 0.05);
-  mid.fillEllipse(cx, cy + 20, 480, 340);
-
-  // 结构立柱
-  for (const x of [150, 350, width - 350, width - 150]) {
-    mid.fillStyle(0x162230, 1);
-    mid.fillRect(x - 16, 56, 32, groundY - 56);
-    mid.fillStyle(0x2c3d50, 0.9);
-    mid.fillRect(x - 13, 56, 6, groundY - 56);
-    mid.fillStyle(0x0b121c, 0.9);
-    mid.fillRect(x + 8, 56, 5, groundY - 56);
-  }
-
-  // 左右能量输送总管（左蓝右紫汇入中央核心）
-  mid.fillStyle(0x1d2b3b, 1);
-  mid.fillRect(100, cy - 16, cx - 100, 32);
-  mid.fillRect(cx, cy - 16, cx - 100, 32);
-  mid.fillStyle(ART.voltBlue, 0.4);
-  mid.fillRect(100, cy - 6, cx - 220, 5);
-  mid.fillStyle(ART.titanPurple, 0.4);
-  mid.fillRect(cx + 220, cy - 6, cx - 220 - 100, 5);
-
-  // 中央反应炉静态外壳（八角金属框架）
-  ringBand(mid, cx, cy, 196, 176, 8, 0x1c2a3b, Math.PI / 8);
-  ringBand(mid, cx, cy, 176, 166, 8, 0x3a4e64, Math.PI / 8);
-  mid.lineStyle(2, ART.voltCyan, 0.28);
-  mid.strokeCircle(cx, cy, 156);
-  mid.lineStyle(2, ART.titanPurple, 0.25);
-  mid.strokeCircle(cx, cy, 132);
-
-  // 动态反应炉核心与内环（每帧只画这一小块 Graphics）
+  const cy = groundY - 357;
   const coreFx = scene.add.graphics().setDepth(2).setBlendMode(Phaser.BlendModes.ADD);
-
-  // 顶部横向灯带与对称聚光光锥（低透明度，增强空间纵深感）
-  const beams = scene.add.graphics().setDepth(3).setBlendMode(Phaser.BlendModes.ADD);
-  for (const [bx, color] of [[280, ART.voltBlue], [width - 280, ART.titanPurple]] as const) {
-    beams.fillStyle(color, 0.06);
-    beams.fillTriangle(bx - 16, 60, bx + 16, 60, bx + 150, groundY);
-    beams.fillTriangle(bx - 16, 60, bx - 180, groundY, bx + 16, 60);
-  }
 
   return {
     update(time: number): void {
       const pulse = 0.5 + 0.5 * Math.sin(time * 0.0022);
       coreFx.clear();
-      // 核心光晕
-      coreFx.fillStyle(ART.voltBlue, 0.12 + pulse * 0.06);
-      coreFx.fillCircle(cx, cy, 120);
-      coreFx.fillStyle(ART.voltCyan, 0.22);
-      coreFx.fillCircle(cx, cy, 86 - pulse * 4);
-      coreFx.fillStyle(ART.titanPurple, 0.2);
-      coreFx.fillCircle(cx + Math.sin(time * 0.0014) * 12, cy, 62);
-      coreFx.fillStyle(ART.energyWhite, 0.8);
-      coreFx.fillCircle(cx, cy, 30 + pulse * 4);
-
-      // 旋转八角内环
-      const pts: Phaser.Math.Vector2[] = [];
-      for (let i = 0; i < 8; i++) {
-        const a = time * 0.00045 + (i / 8) * Math.PI * 2 + Math.PI / 8;
-        pts.push(V(cx + Math.cos(a) * 112, cy + Math.sin(a) * 112));
-      }
-      coreFx.lineStyle(2, ART.voltCyan, 0.45);
-      coreFx.strokePoints(pts, true);
+      // 核心呼吸光晕（低透明度，只做轻微脉冲，不盖住 AI 原画细节）
+      coreFx.fillStyle(ART.voltBlue, 0.05 + pulse * 0.035);
+      coreFx.fillCircle(cx, cy, 108);
+      coreFx.fillStyle(ART.voltCyan, 0.07);
+      coreFx.fillCircle(cx, cy, 62 - pulse * 4);
+      coreFx.fillStyle(ART.energyWhite, 0.16 + pulse * 0.06);
+      coreFx.fillCircle(cx, cy, 22 + pulse * 3);
 
       // 旋转刻度节点
       for (let i = 0; i < 8; i++) {
         const a = -time * 0.0003 + (i / 8) * Math.PI * 2;
-        coreFx.fillStyle(i % 2 === 0 ? ART.voltCyan : ART.titanPurple, 0.75);
-        coreFx.fillCircle(cx + Math.cos(a) * 136, cy + Math.sin(a) * 136, 2.6);
+        coreFx.fillStyle(i % 2 === 0 ? ART.voltCyan : ART.titanPurple, 0.45);
+        coreFx.fillCircle(cx + Math.cos(a) * 132, cy + Math.sin(a) * 132, 2.2);
       }
     },
     destroy(): void {
+      base.destroy();
       coreFx.destroy();
     },
   };

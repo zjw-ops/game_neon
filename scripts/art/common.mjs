@@ -155,17 +155,6 @@ export function alphaBounds(img, threshold = 24) {
   return { x0, y0, x1, y1, width: x1 - x0 + 1, height: y1 - y0 + 1 };
 }
 
-export function toSharp(img) {
-  return sharp(img.data, { raw: { width: img.width, height: img.height, channels: 4 } });
-}
-
-export async function savePng(img, relPath) {
-  const target = path.join(OUT_DIR, relPath);
-  await mkdir(path.dirname(target), { recursive: true });
-  await toSharp(img).png({ compressionLevel: 9 }).toFile(target);
-  return target;
-}
-
 export async function saveSharp(instance, relPath) {
   const target = path.join(OUT_DIR, relPath);
   await mkdir(path.dirname(target), { recursive: true });
@@ -178,31 +167,6 @@ export async function saveText(relPath, text) {
   await mkdir(path.dirname(target), { recursive: true });
   await writeFile(target, text, 'utf8');
   return target;
-}
-
-/** 把 SVG 字符串栅格化成 RGBA 原始缓冲。 */
-export async function renderSvg(svg, width, height) {
-  const { data, info } = await sharp(Buffer.from(svg))
-    .resize(width, height, { fit: 'fill' })
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  return { data, width: info.width, height: info.height, channels: 4 };
-}
-
-/** 把若干 RGBA 原始缓冲按网格拼成一张图。 */
-export async function packGrid(cells, cols, cellW, cellH) {
-  const rows = Math.ceil(cells.length / cols);
-  const canvas = sharp({
-    create: { width: cols * cellW, height: rows * cellH, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
-  });
-  const composite = cells.map((cell, i) => ({
-    input: cell.data,
-    raw: { width: cell.width, height: cell.height, channels: 4 },
-    left: (i % cols) * cellW,
-    top: Math.floor(i / cols) * cellH,
-  }));
-  return canvas.composite(composite).raw().toBuffer({ resolveWithObject: true });
 }
 
 /** 从 RGBA 缓冲里取出矩形区域。 */

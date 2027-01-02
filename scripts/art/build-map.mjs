@@ -28,10 +28,6 @@ function tileLayer(id, name, data, opacity = 1) {
   return { id, name, type: 'tilelayer', width: W, height: H, x: 0, y: 0, opacity, visible: true, data };
 }
 
-function imageLayer(id, name, image, opacity = 1) {
-  return { id, name, type: 'imagelayer', image, repeatx: true, repeaty: false, x: 0, y: 0, opacity, visible: true };
-}
-
 export async function buildMap() {
   const back = emptyLayer();
   const ground = emptyLayer();
@@ -148,12 +144,6 @@ export async function buildMap() {
   ];
   for (const [c, r] of crystals) addObject(`crystal_${c}`, 'crystal', px(c), py(r) + 32);
 
-  // 装饰（纯装饰，不参与碰撞）
-  addObject('energy_tank', 'deco_tank', px(17), py(FLOOR_ROW));
-  addObject('energy_core', 'deco_core', px(22), py(FLOOR_ROW));
-  addObject('lab_bench', 'deco_bench', px(26), py(FLOOR_ROW));
-  addObject('control_panel', 'deco_panel', px(19) + 32, py(7) + 32);
-
   const vfx = [];
   const addVfx = (name, kind, x, y) => {
     vfx.push({
@@ -179,9 +169,6 @@ export async function buildMap() {
     width: W,
     infinite: false,
     layers: [
-      imageLayer(1, 'Background', '../backgrounds/far/lab_far.png', 1),
-      imageLayer(2, 'Parallax', '../backgrounds/middle/lab_mid.png', 1),
-      imageLayer(3, 'ParallaxNear', '../backgrounds/foreground/lab_foreground.png', 1),
       tileLayer(4, 'BackDecoration', back),
       tileLayer(5, 'Ground', ground),
       tileLayer(6, 'Collision', collision),

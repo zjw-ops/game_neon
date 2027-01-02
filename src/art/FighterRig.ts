@@ -38,12 +38,17 @@ const SHELL = {
 type Shell = Record<keyof typeof SHELL.VOLT, number>;
 type Node = Phaser.GameObjects.Container;
 
-/** VOLT 使用 gpt-image-2 生成的精灵图集；TITAN 与所有战斗特效仍由代码绘制。 */
-const VOLT_SHEET = 'volt_sheet';
-const VOLT_SHEET_SCALE = 0.42;
-const VOLT_ORIGIN_X = 176 / 512;
-const VOLT_ORIGIN_Y = 480 / 512;
-const VOLT_FRAME = {
+/** VOLT / TITAN 使用 gpt-image-2 生成的精灵图集；刀光、剑气、护盾等战斗特效仍由代码绘制。 */
+const SPRITE_SHEET: Record<FighterKind, string> = { VOLT: 'volt_sheet', TITAN: 'titan_sheet' };
+const SPRITE_SCALE = 0.42;
+const SPRITE_ORIGIN: Record<FighterKind, Point> = {
+  VOLT: [252 / 512, 480 / 512],
+  TITAN: [252 / 512, 480 / 512],
+};
+const SPRITE_EMITTER: Record<FighterKind, Point> = { VOLT: [28, -68], TITAN: [34, -78] };
+const SPRITE_ANCHOR: Record<FighterKind, Point> = { VOLT: [24, -68], TITAN: [30, -78] };
+const SPRITE_STRIDE: Record<FighterKind, number> = { VOLT: 97, TITAN: 108 };
+const SPRITE_FRAME = {
   idle: [0, 1],
   run: [2, 3, 4, 5],
   jump: 6,
@@ -162,7 +167,7 @@ export default class FighterRig {
   get currentFighter(): FighterKind { return this.fighter; }
   private get heavy(): boolean { return this.fighter === 'TITAN'; }
   private get shell(): Shell { return SHELL[this.fighter]; }
-  private get spriteMode(): boolean { return this.fighter === 'VOLT' && this.scene.textures.exists(VOLT_SHEET); }
+  private get spriteMode(): boolean { return this.scene.textures.exists(SPRITE_SHEET[this.fighter]); }
 
   setFighter(fighter: FighterKind): void {
     if (fighter === this.fighter) return;
@@ -202,10 +207,13 @@ export default class FighterRig {
     this.root.add([this.shadow, this.body]);
     if (this.spriteMode) {
       this.guardEmitter = null;
+      const [originX, originY] = SPRITE_ORIGIN[this.fighter];
+      const sheet = SPRITE_SHEET[this.fighter];
+      this.scene.textures.get(sheet).setFilter(Phaser.Textures.FilterMode.NEAREST);
       this.sprite = this.scene.add
-        .sprite(0, 0, VOLT_SHEET, VOLT_FRAME.idle[0])
-        .setOrigin(VOLT_ORIGIN_X, VOLT_ORIGIN_Y)
-        .setScale(VOLT_SHEET_SCALE);
+        .sprite(0, 0, sheet, SPRITE_FRAME.idle[0])
+        .setOrigin(originX, originY)
+        .setScale(SPRITE_SCALE);
       this.body.add(this.sprite);
       return;
     }
@@ -625,16 +633,17 @@ export default class FighterRig {
     this.body.setAlpha(opacity * flicker);
     this.shadow.setAlpha(f.grounded ? opacity : 0).setX(0);
     const guarding = f.state === 'BLOCK' && f.grounded;
-    this.guardEmitter = guarding ? [28, -68] : null;
+    this.guardEmitter = guarding ? SPRITE_EMITTER[this.fighter] : null;
     // 刀光/剑气等斩击特效由场景的 BattleEffects 在判定帧生成，这里只保留近似武器锚点。
     this.trail.clear();
     this.samples.length = 0;
-    this.anchor = [f.x + f.facing * 24 * scale, f.y - 68 * scale];
+    const anchor = SPRITE_ANCHOR[this.fighter];
+    this.anchor = [f.x + f.facing * anchor[0] * scale, f.y + anchor[1] * scale];
     this.updateGuard(f, scale);
   }
 
   private spriteFrame(time: number, dt: number, f: RigFrame): number {
-    const F = VOLT_FRAME;
+    const F = SPRITE_FRAME;
     if (f.state === 'DEAD') return f.stateTime < 0.16 ? F.defeat[0] : F.defeat[1];
     if (f.state === 'HIT') return F.hurt;
     if (f.state === 'BLOCK') return F.guard;
@@ -650,7 +659,7 @@ export default class FighterRig {
     }
     if (!f.grounded || f.state === 'JUMP') return f.vy < 0 ? F.jump : F.fall;
     if (f.state === 'MOVE' && Math.abs(f.vx) > 12) {
-      this.strideSprite = (this.strideSprite + (Math.abs(f.vx) * dt) / 97) % 1;
+      this.strideSprite = (this.strideSprite + (Math.abs(f.vx) * dt) / SPRITE_STRIDE[this.fighter]) % 1;
       return F.run[Math.floor(this.strideSprite * F.run.length) % F.run.length];
     }
     this.strideSprite = 0;

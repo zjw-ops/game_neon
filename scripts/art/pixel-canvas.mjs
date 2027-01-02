@@ -117,25 +117,6 @@ export class PixelCanvas {
     }
   }
 
-  circle(cx, cy, r, color, alpha = 1) {
-    cx = Math.round(cx);
-    cy = Math.round(cy);
-    for (let y = -r; y <= r; y++) {
-      for (let x = -r; x <= r; x++) {
-        if (x * x + y * y <= r * r + r * 0.35) this.set(cx + x, cy + y, color, alpha);
-      }
-    }
-  }
-
-  ring(cx, cy, rOuter, rInner, color, alpha = 1) {
-    for (let y = -rOuter; y <= rOuter; y++) {
-      for (let x = -rOuter; x <= rOuter; x++) {
-        const d = x * x + y * y;
-        if (d <= rOuter * rOuter + rOuter * 0.3 && d >= rInner * rInner) this.set(cx + x, cy + y, color, alpha);
-      }
-    }
-  }
-
   /** 有序 Bayer 抖动，用于金属暗部过渡与远景空气透视，不产生随机噪点。 */
   dither(x, y, w, h, color, threshold = 8) {
     const matrix = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
@@ -145,12 +126,6 @@ export class PixelCanvas {
       }
     }
   }
-}
-
-export function hash2(x, y, seed = 17) {
-  let h = (x * 374761393 + y * 668265263 + seed * 1442695041) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
 }
 
 /** 最近邻整数放大，保持每个像素块边缘绝对锐利。 */

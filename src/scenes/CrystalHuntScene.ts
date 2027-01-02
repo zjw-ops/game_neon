@@ -42,6 +42,7 @@ import {
   drawFloorArt,
   drawPlatformArt,
   drawTerminalHousing,
+  preloadZoneBackdrops,
 } from '@/art/ZoneEnv';
 import { createPanel, drawChamferPanel, textStyle } from '@/ui/UiTheme';
 
@@ -148,8 +149,8 @@ export default class CrystalHuntScene extends Phaser.Scene {
     skip: Phaser.Input.Keyboard.Key;
   };
 
-  private farBg!: Phaser.GameObjects.TileSprite;
-  private midBg!: Phaser.GameObjects.TileSprite;
+  private farBg?: Phaser.GameObjects.TileSprite;
+  private midBg?: Phaser.GameObjects.TileSprite;
   private zoneAccentGfx!: Phaser.GameObjects.Graphics;
   private zoneBannerCard!: Phaser.GameObjects.Container;
   private scoreText!: Phaser.GameObjects.Text;
@@ -187,6 +188,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
 
   preload(): void {
     preloadIndustrialAssets(this);
+    preloadZoneBackdrops(this);
   }
 
   init(data: { profileName?: string; fighter?: FighterKind; matchMode?: boolean }): void {

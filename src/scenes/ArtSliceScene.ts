@@ -5,12 +5,12 @@ import { ART, SLICE, ART_CSS, UI_FONT } from '@/config/art.config';
 import SliceHud from '@/ui/SliceHud';
 import VoltRig from '@/art/VoltRig';
 import { spawnCrystalPickup } from '@/art/SliceFx';
-import { createControlPanel, createEnergyCore, createEnergyTank, createLabBench } from '@/art/LabProps';
+import { preloadZoneBackdrops } from '@/art/ZoneEnv';
 
 /** Tiled 对象坐标在类型上是可选的，这里统一取数值。 */
 const num = (value: number | undefined): number => value ?? 0;
 
-const TEXTURE_KEYS = ['lab_tiles', 'lab_far', 'lab_mid', 'lab_fore', 'crystal_blue'] as const;
+const TEXTURE_KEYS = ['lab_tiles', 'lab_fore', 'crystal_blue'] as const;
 
 /**
  * 美术垂直切片（art.md §13 第一阶段验收目标）：
@@ -31,8 +31,6 @@ export default class ArtSliceScene extends Phaser.Scene {
   private keyR!: Phaser.Input.Keyboard.Key;
   private keyEsc!: Phaser.Input.Keyboard.Key;
   private hud!: SliceHud;
-  private farBg!: Phaser.GameObjects.TileSprite;
-  private midBg!: Phaser.GameObjects.TileSprite;
   private nearBg!: Phaser.GameObjects.TileSprite;
   private crystals!: Phaser.Physics.Arcade.Group;
   private totalCrystals = 0;
@@ -46,6 +44,7 @@ export default class ArtSliceScene extends Phaser.Scene {
 
   preload(): void {
     preloadIndustrialAssets(this);
+    preloadZoneBackdrops(this);
     if (!this.cache.tilemap.exists('energy_lab')) this.load.tilemapTiledJSON('energy_lab', 'assets/maps/energy_lab.json');
     if (!this.textures.exists('lab_fore')) this.load.image('lab_fore', 'assets/backgrounds/foreground/lab_foreground.png');
     if (!this.textures.exists('crystal_blue')) this.load.image('crystal_blue', 'assets/objects/crystals/crystal_blue.png');
@@ -80,7 +79,8 @@ export default class ArtSliceScene extends Phaser.Scene {
     const fore = map.createLayer('Foreground', tileset, 0, 0);
     if (!back || !ground || !collision || !fore) throw new Error('地图图层缺失');
     for (const layer of [back, ground, collision, fore]) layer.setScale(MAP_WIDTH_MULTIPLIER, 1);
-    back.setDepth(2);
+    // 墙面与实验室装置由 AI 重绘背景承担，像素 BackDecoration 层隐藏，仅保留地面/碰撞/前景
+    back.setVisible(false);
     ground.setDepth(4);
     collision.setVisible(false);
     collision.setCollisionBetween(1, 40);
@@ -95,7 +95,6 @@ export default class ArtSliceScene extends Phaser.Scene {
     const spawn = objects.find((o) => o.type === 'spawn');
     if (!spawn) throw new Error('地图缺少 player_spawn');
 
-    this.buildDecorations(objects);
     this.buildCrystals(objects);
     this.buildPlayer(num(spawn.x) * MAP_WIDTH_MULTIPLIER, num(spawn.y));
     this.buildAmbientVfx(map.getObjectLayer('VFX')?.objects ?? []);
@@ -115,9 +114,7 @@ export default class ArtSliceScene extends Phaser.Scene {
 
   override update(time: number, delta: number): void {
     const cam = this.cameras.main;
-    // 视差偏移取整，避免像素块在亚像素位置来回抖动
-    this.farBg.tilePositionX = Math.round(cam.scrollX * 0.08);
-    this.midBg.tilePositionX = Math.round(cam.scrollX * 0.3);
+    // 前景像素剪影按整数偏移，避免亚像素抖动；AI 背景通过 scrollFactor 轻微视差
     this.nearBg.tilePositionX = Math.round(cam.scrollX * 1.2);
 
     if (Phaser.Input.Keyboard.JustDown(this.keyEsc)) {
@@ -175,17 +172,14 @@ export default class ArtSliceScene extends Phaser.Scene {
 
   private buildParallax(): void {
     const { width, height } = this.scale;
-    this.farBg = this.add
-      .tileSprite(0, 0, width, height, 'lab_far')
+    // 背景：gpt-image-2 重绘的 ENERGY LAB 横幅（1536x620），等比放大到覆盖 1280x620 区域并保留轻微视差
+    this.textures.get('zone-energy-lab').setFilter(Phaser.Textures.FilterMode.NEAREST);
+    this.add
+      .image(-128, 0, 'zone-energy-lab')
       .setOrigin(0, 0)
-      .setScrollFactor(0)
+      .setDisplaySize(1536, 620)
+      .setScrollFactor(0.05, 0)
       .setDepth(0);
-    this.midBg = this.add
-      .tileSprite(0, 0, width, height, 'lab_mid')
-      .setOrigin(0, 0)
-      .setScrollFactor(0)
-      .setDepth(1)
-      .setAlpha(0.95);
     // 近景剪影固定在屏幕底部，只覆盖地面主体，不遮挡角色
     this.nearBg = this.add
       .tileSprite(0, height - 120, width, 120, 'lab_fore')
@@ -204,29 +198,6 @@ export default class ArtSliceScene extends Phaser.Scene {
     const bottom = this.add.graphics().setScrollFactor(0).setDepth(26);
     bottom.fillGradientStyle(ART.spaceBlack, ART.spaceBlack, ART.spaceBlack, ART.spaceBlack, 0, 0, 0.55, 0.55);
     bottom.fillRect(0, height - 150, width, 150);
-  }
-
-  private buildDecorations(objects: Phaser.Types.Tilemaps.TiledObject[]): void {
-    for (const obj of objects) {
-      const x = num(obj.x) * MAP_WIDTH_MULTIPLIER;
-      const y = num(obj.y);
-      switch (obj.type) {
-        case 'deco_tank':
-          createEnergyTank(this, x, y);
-          break;
-        case 'deco_core':
-          createEnergyCore(this, x, y);
-          break;
-        case 'deco_bench':
-          createLabBench(this, x, y);
-          break;
-        case 'deco_panel':
-          createControlPanel(this, x, y);
-          break;
-        default:
-          break;
-      }
-    }
   }
 
   private buildCrystals(objects: Phaser.Types.Tilemaps.TiledObject[]): void {

@@ -15,11 +15,14 @@ export default class BootScene extends Phaser.Scene {
   preload(): void {
     preloadIndustrialAssets(this);
     preloadArenas(this);
-    if (!this.textures.exists('volt_sheet')) {
-      this.load.spritesheet('volt_sheet', 'assets/characters/volt/volt_sheet.png', {
-        frameWidth: 512,
-        frameHeight: 512,
-      });
+    for (const fighter of ['volt', 'titan']) {
+      const key = `${fighter}_sheet`;
+      if (!this.textures.exists(key)) {
+        this.load.spritesheet(key, `assets/characters/${fighter}/${key}.png`, {
+          frameWidth: 512,
+          frameHeight: 512,
+        });
+      }
     }
   }
 

@@ -3,6 +3,7 @@ import { MAP_WIDTH_MULTIPLIER } from '@shared/balance';
 import { preloadIndustrialAssets } from '@/art/IndustrialTiles';
 import { ART, SLICE, ART_CSS, UI_FONT } from '@/config/art.config';
 import SliceHud from '@/ui/SliceHud';
+import { openPauseMenu } from '@/ui/PauseMenu';
 import VoltRig from '@/art/VoltRig';
 import { spawnCrystalPickup } from '@/art/SliceFx';
 import { preloadZoneBackdrops } from '@/art/ZoneEnv';
@@ -29,7 +30,6 @@ export default class ArtSliceScene extends Phaser.Scene {
   private keyJ!: Phaser.Input.Keyboard.Key;
   private keyK!: Phaser.Input.Keyboard.Key;
   private keyR!: Phaser.Input.Keyboard.Key;
-  private keyEsc!: Phaser.Input.Keyboard.Key;
   private hud!: SliceHud;
   private nearBg!: Phaser.GameObjects.TileSprite;
   private crystals!: Phaser.Physics.Arcade.Group;
@@ -117,10 +117,6 @@ export default class ArtSliceScene extends Phaser.Scene {
     // 前景像素剪影按整数偏移，避免亚像素抖动；AI 背景通过 scrollFactor 轻微视差
     this.nearBg.tilePositionX = Math.round(cam.scrollX * 1.2);
 
-    if (Phaser.Input.Keyboard.JustDown(this.keyEsc)) {
-      this.scene.start('MainMenuScene');
-      return;
-    }
     if (Phaser.Input.Keyboard.JustDown(this.keyR)) {
       this.scene.restart();
       return;
@@ -283,7 +279,10 @@ export default class ArtSliceScene extends Phaser.Scene {
     this.keyJ = kb.addKey(Phaser.Input.Keyboard.KeyCodes.J);
     this.keyK = kb.addKey(Phaser.Input.Keyboard.KeyCodes.K);
     this.keyR = kb.addKey(Phaser.Input.Keyboard.KeyCodes.R);
-    this.keyEsc = kb.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
+    kb.on('keydown-ESC', (event: KeyboardEvent) => {
+      event.preventDefault();
+      if (!event.repeat) openPauseMenu(this, '返回主菜单', () => this.scene.start('MainMenuScene'));
+    });
   }
 
   private collect(crystal: Phaser.Physics.Arcade.Sprite): void {

@@ -2,7 +2,8 @@ import { createRoomArenaPicker } from '@/ui/RoomArenaPicker';
 import Phaser from 'phaser';
 import { FIGHTER_LABEL, type FighterKind } from '@shared/balance';
 import type { PlayerSnapshot, Snapshot } from '@shared/protocol';
-import { COLORS } from '@/utils/textures';
+import { ART, ART_CSS } from '@/config/art.config';
+import { MONO_FONT, drawChamferPanel, textStyle } from '@/ui/UiTheme';
 import FighterRig from '@/art/FighterRig';
 import { network } from '@/systems/NetworkManager';
 
@@ -13,7 +14,7 @@ interface SlotView {
   ready: Phaser.GameObjects.Text;
   rig: FighterRig | null;
   shownFighter: FighterKind | null;
-  frame: Phaser.GameObjects.Rectangle;
+  drawFrame: (accent?: number) => void;
 }
 
 /**
@@ -36,60 +37,40 @@ export default class LobbyScene extends Phaser.Scene {
   create(): void {
     const { width, height } = this.scale;
     this.leaving = false;
-    this.cameras.main.setBackgroundColor(COLORS.bgDeep);
+    this.cameras.main.setBackgroundColor(ART.spaceBlack);
 
-    this.add.rectangle(width / 2, height, width, 140, COLORS.ground).setOrigin(0.5, 1).setAlpha(0.9);
+    const shell = this.add.graphics().fillStyle(0x0b111a);
+    shell.fillRect(0, 0, width, 86);
+    shell.fillRect(0, height - 126, width, 126);
+    shell.fillStyle(ART.steelBlueGray);
+    shell.fillRect(42, 86, width - 84, 1);
+    shell.fillRect(42, height - 126, width - 84, 1);
 
     this.roomText = this.add
-      .text(width / 2, 64, '', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '30px',
-        color: '#22e6ff',
-      })
-      .setOrigin(0.5)
-      .setShadow(0, 0, '#22e6ff', 14, true, true);
+      .text(width / 2, 64, '', textStyle(30, ART_CSS.voltCyan))
+      .setOrigin(0.5).setFontFamily(MONO_FONT);
 
     this.add
-      .text(width / 2, 104, '← → 切换角色    ENTER 准备/取消    C 复制邀请链接    ESC 离开房间', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '16px',
-        color: '#8ff6ff',
-      })
+      .text(width / 2, 104, '← → 切换角色    ENTER 准备/取消    C 复制邀请链接    ESC 离开房间', textStyle(16, ART_CSS.lightGray))
       .setOrigin(0.5)
       .setAlpha(0.75);
 
     this.rulesetText = this.add
-      .text(width / 2, 134, '', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '15px',
-        color: '#ffd166',
-      })
+      .text(width / 2, 134, '', textStyle(15, ART_CSS.rewardGold))
       .setOrigin(0.5);
 
     this.slots = [this.createSlot(0, width * 0.28, height * 0.48), this.createSlot(1, width * 0.72, height * 0.48)];
 
     this.hintText = this.add
-      .text(width / 2, height * 0.76, '', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '20px',
-        color: '#8ff6ff',
-      })
+      .text(width / 2, height * 0.76, '', textStyle(20, ART_CSS.lightGray))
       .setOrigin(0.5);
 
     this.inviteText = this.add
-      .text(width / 2, height - 108, '', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '15px',
-        color: '#8ff6ff',
-      })
+      .text(width / 2, height - 108, '', textStyle(15, ART_CSS.lightGray))
       .setOrigin(0.5);
 
     this.noticeText = this.add
-      .text(width / 2, height - 60, '', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '16px',
-        color: '#ff4bd8',
-      })
+      .text(width / 2, height - 60, '', textStyle(16, '#D3BDFF'))
       .setOrigin(0.5);
 
     createRoomArenaPicker(this);
@@ -132,35 +113,31 @@ export default class LobbyScene extends Phaser.Scene {
   private createSlot(slot: 0 | 1, x: number, y: number): SlotView {
     const root = this.add.container(x, y);
 
-    const frame = this.add
-      .rectangle(0, 0, 420, 340, 0x0b1230, 0.85)
-      .setStrokeStyle(2, slot === 0 ? 0x22e6ff : 0xff4bd8, 0.7);
+    const frame = this.add.graphics();
+    let shownAccent: number | undefined | null = null;
+    const drawFrame = (accent?: number) => {
+      if (shownAccent === accent) return;
+      shownAccent = accent;
+      frame.clear();
+      drawChamferPanel(frame, -210, -170, 420, 340, { cut: 18, fill: 0x111d30, alpha: 1, accent });
+      frame.fillStyle(ART.steelBlueGray, 0.7);
+      frame.fillRect(-188, 131, 376, 1);
+    };
+    drawFrame();
     root.add(frame);
 
     const name = this.add
-      .text(0, -150, 'WAITING…', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '22px',
-        color: slot === 0 ? '#22e6ff' : '#ff4bd8',
-      })
+      .text(0, -150, 'WAITING…', textStyle(22, slot === 0 ? ART_CSS.voltCyan : '#D3BDFF'))
       .setOrigin(0.5);
     const fighter = this.add
-      .text(0, -116, '', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '16px',
-        color: '#dff6ff',
-      })
+      .text(0, -116, '', textStyle(16, ART_CSS.energyWhite))
       .setOrigin(0.5);
     const ready = this.add
-      .text(0, 152, 'NOT READY', {
-        fontFamily: 'Courier New, monospace',
-        fontSize: '20px',
-        color: '#5b6ea8',
-      })
+      .text(0, 152, 'NOT READY', textStyle(20, ART_CSS.lightGray))
       .setOrigin(0.5);
 
     root.add([name, fighter, ready]);
-    return { root, name, fighter, ready, rig: null, shownFighter: null, frame };
+    return { root, name, fighter, ready, rig: null, shownFighter: null, drawFrame };
   }
 
   override update(time: number, delta: number): void {
@@ -220,7 +197,7 @@ export default class LobbyScene extends Phaser.Scene {
   }
 
   private showNotice(message: string): void {
-    this.noticeText.setText(message).setColor('#8ff6ff').setAlpha(1);
+    this.noticeText.setText(message).setColor(ART_CSS.lightGray).setAlpha(1);
     this.tweens.killTweensOf(this.noticeText);
     this.tweens.add({ targets: this.noticeText, alpha: 0, delay: 2600, duration: 500 });
   }
@@ -252,7 +229,7 @@ export default class LobbyScene extends Phaser.Scene {
             : '本场强化生效 · 使用探索拾取晶块时选定的强化'
           : '标准对战 · 双方使用角色基础属性',
       )
-      .setColor(snapshot.mode === 'FULL' && snapshot.ruleset !== 'FAIR' ? '#ffd166' : '#7dffb0');
+      .setColor(snapshot.mode === 'FULL' && snapshot.ruleset !== 'FAIR' ? ART_CSS.rewardGold : ART_CSS.successGreen);
 
     this.slots.forEach((view, slot) => {
       const player = snapshot.players.find((p) => p.slot === slot);
@@ -260,17 +237,17 @@ export default class LobbyScene extends Phaser.Scene {
         view.name.setText('WAITING…');
         view.fighter.setText('等待玩家加入');
         view.ready.setText('—');
-        view.ready.setColor('#5b6ea8');
+        view.ready.setColor(ART_CSS.lightGray);
         view.rig?.root.setVisible(false);
-        view.frame.setStrokeStyle(2, slot === 0 ? 0x22e6ff : 0xff4bd8, 0.25);
+        view.drawFrame();
         return;
       }
 
       view.name.setText(`${player.name}${player.slot === network.slot ? ' (YOU)' : ''}`);
       view.fighter.setText(FIGHTER_LABEL[player.fighter]);
       view.ready.setText(player.ready ? 'READY' : 'NOT READY');
-      view.ready.setColor(player.ready ? '#7dffb0' : '#5b6ea8');
-      view.frame.setStrokeStyle(2, player.ready ? 0x7dffb0 : slot === 0 ? 0x22e6ff : 0xff4bd8, 0.8);
+      view.ready.setColor(player.ready ? ART_CSS.successGreen : ART_CSS.lightGray);
+      view.drawFrame(player.ready ? ART.successGreen : player.fighter === 'VOLT' ? ART.voltCyan : ART.titanPurple);
 
       if (!view.rig) {
         view.rig = new FighterRig(this, player.fighter, view.root.x - 118, view.root.y + 100, 5);
@@ -284,16 +261,16 @@ export default class LobbyScene extends Phaser.Scene {
     const opponent = snapshot.players.find((p) => p.slot !== network.slot);
     if (!opponent) {
       this.hintText.setText(`等待第二名玩家加入房间…（让朋友打开本页点「快速加入」或输入房间码 ${network.room}）`);
-      this.hintText.setColor('#8ff6ff');
+      this.hintText.setColor(ART_CSS.lightGray);
     } else if (me?.ready && !opponent.ready) {
       this.hintText.setText('已准备，等待对手…');
-      this.hintText.setColor('#7dffb0');
+      this.hintText.setColor(ART_CSS.successGreen);
     } else if (me?.ready && opponent.ready) {
       this.hintText.setText('双方就绪，准备开战！');
-      this.hintText.setColor('#ffd166');
+      this.hintText.setColor(ART_CSS.rewardGold);
     } else {
       this.hintText.setText('按 ENTER 准备就绪');
-      this.hintText.setColor('#8ff6ff');
+      this.hintText.setColor(ART_CSS.lightGray);
     }
   };
 

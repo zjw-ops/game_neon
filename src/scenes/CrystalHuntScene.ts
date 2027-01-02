@@ -45,6 +45,7 @@ import {
   preloadZoneBackdrops,
 } from '@/art/ZoneEnv';
 import { createPanel, drawChamferPanel, textStyle } from '@/ui/UiTheme';
+import { openPauseMenu } from '@/ui/PauseMenu';
 
 interface CrystalView {
   id: string;
@@ -664,7 +665,12 @@ export default class CrystalHuntScene extends Phaser.Scene {
 
     this.input.once('pointerdown', () => audio.unlock());
     this.input.keyboard?.once('keydown', () => audio.unlock());
-    keyboard.on('keydown-ESC', this.leaveToProfile);
+    keyboard.on('keydown-ESC', (event: KeyboardEvent) => {
+      event.preventDefault();
+      if (event.repeat || this.pickerOpen) return;
+      if (this.isMatch || this.completed) this.leaveToProfile();
+      else openPauseMenu(this, '返回角色选择', this.leaveToProfile);
+    });
     keyboard.on('keydown-ENTER', this.handleEnter);
     keyboard.on('keydown', this.handlePickerKey);
   }
@@ -717,7 +723,7 @@ export default class CrystalHuntScene extends Phaser.Scene {
     // 底部：克制的操作提示条
     const footPanel = createPanel(this, { x: width / 2 - 250, y: height - 36, w: 500, h: 26, cut: 8, alpha: 0.78 }, hudRoot);
     const { left, right, jump, interact, skip } = this.bindings;
-    const hint = `${keyLabel(left[0])} / ${keyLabel(right[0])} 移动    ${keyLabel(jump[0])} 跳跃    ${keyLabel(interact[0])} 交互    ${keyLabel(skip[0])} 跳区    ESC 返回`;
+    const hint = `${keyLabel(left[0])} / ${keyLabel(right[0])} 移动    ${keyLabel(jump[0])} 跳跃    ${keyLabel(interact[0])} 交互    ${keyLabel(skip[0])} 跳区    ESC ${this.isMatch ? '返回' : '暂停'}`;
     const footText = this.add
       .text(250, 13, hint, textStyle(11.5, '#AEBBCB'))
       .setOrigin(0.5);

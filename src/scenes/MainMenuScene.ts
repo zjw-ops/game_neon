@@ -1,64 +1,58 @@
 import Phaser from 'phaser';
-import { FIGHTER_STATS, type FighterKind } from '@shared/balance';
-import type { AttackPhase, AttackSnapshot, CombatState } from '@shared/protocol';
-import { ART } from '@/config/art.config';
+import { ART, ART_CSS } from '@/config/art.config';
 import FighterRig from '@/art/FighterRig';
-import type { RigFrame } from '@/art/FighterRig';
-import { BattleEffects } from '@/art/BattleEffects';
-import { buildModularTextures, preloadIndustrialAssets } from '@/art/IndustrialTiles';
 import { MONO_FONT, drawChamferPanel, textStyle } from '@/ui/UiTheme';
 import { audio } from '@/systems/AudioManager';
 import { openKeySettings } from '@/ui/KeySettings';
 
-interface MenuItem {
-  label: string;
-  hint: string;
-  tag: string;
-  action: (scene: Phaser.Scene) => void;
+const MENU = [
+  { title: 'NEON CLASH', type: '局域网对战', icon: ['1000001', '1100011', '0110110', '0011100', '0011100', '1100011', '1000001'],
+    hint: '快速匹配、创建房间或输入房间码，展开 1V1 剑术对决。', target: 'ConnectScene', data: { mode: 'CLASH' } },
+  { title: 'CRYSTAL HUNT', type: '单人探索', icon: ['0011100', '0111110', '1101011', '1101011', '0111110', '0011100', '0001000'],
+    hint: '探索五个区域，解开机关并收集晶块，即时选择本局强化。', target: 'ExploreProfileScene' },
+  { title: 'FULL MATCH', type: '局域网完整赛', icon: ['1110111', '1010101', '1110111', '0010100', '0011100', '0001000', '0011100'],
+    hint: '双方分别探索和整备，再进行 1V1 对战与综合结算。', target: 'ConnectScene', data: { mode: 'FULL' } },
+  { title: 'TRAINING ROOM', type: '离线训练', icon: ['0011100', '0100010', '1001001', '1011101', '1001001', '0100010', '0011100'],
+    hint: '练习连击、格挡与闪避，查看伤害和输入反馈。', target: 'TrainingScene', data: { fighter: 'VOLT' } },
+  { title: 'ART SLICE', type: '实验室试玩', icon: ['0011100', '0001000', '0001000', '0010100', '0100010', '0111110', '1111111'],
+    hint: '进入能源实验室，试玩场景并查看晶块与剑技特效。', target: 'ArtSliceScene' },
+  { title: 'SETTINGS', type: '键位设置', icon: ['0011100', '0100010', '1101011', '1000001', '1101011', '0100010', '0011100'],
+    hint: '自定义探索和对战键位。', target: null },
+] as const;
+
+const TITLE_GLYPHS: Record<string, string[]> = {
+  N: ['10001', '11001', '11001', '10101', '10011', '10011', '10001'],
+  E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
+  O: ['01110', '11011', '10001', '10001', '10001', '11011', '01110'],
+  R: ['11110', '10011', '10001', '11110', '10100', '10010', '10001'],
+  U: ['10001', '10001', '10001', '10001', '10001', '11011', '01110'],
+  S: ['01111', '11000', '10000', '01110', '00001', '00011', '11110'],
+  H: ['10001', '10001', '10001', '11111', '10001', '10001', '10001'],
+};
+
+const FIGHTER_STAGE = [
+  { fighter: 'VOLT', x: 728, color: ART.voltCyan, label: '高速型剑士' },
+  { fighter: 'TITAN', x: 1004, color: ART.titanPurple, label: '力量型剑士' },
+] as const;
+
+function drawPixels(g: Phaser.GameObjects.Graphics, rows: readonly string[], x: number, y: number, size: number): void {
+  rows.forEach((row, iy) => {
+    Array.from(row).forEach((bit, ix) => {
+      if (bit === '1') g.fillRect(x + ix * size, y + iy * size, size, size);
+    });
+  });
 }
 
-const ITEMS: MenuItem[] = [
-  { label: 'NEON CLASH', tag: 'LAN PVP', hint: '局域网 1V1 剑术对战 · 自动匹配、创建房间或输入房间码', action: (s) => s.scene.start('ConnectScene', { mode: 'CLASH' }) },
-  { label: 'CRYSTAL HUNT', tag: 'EXPLORE', hint: '单人探索解谜 · 五大区域 · 拾取晶块即时选择本局强化', action: (s) => s.scene.start('ExploreProfileScene') },
-  { label: 'FULL MATCH', tag: 'FULL MATCH', hint: '完整比赛 · 探索即时选强化 → 整备 → 1V1 决战 → 综合结算', action: (s) => s.scene.start('ConnectScene', { mode: 'FULL' }) },
-  { label: 'TRAINING ROOM', tag: '离线训练', hint: '单人训练房 · 测试键位、练习连击与测量伤害', action: (s) => s.scene.start('TrainingScene', { fighter: 'VOLT' }) },
-  { label: 'ART SLICE', tag: 'ART LAB', hint: '美术垂直切片 · ENERGY LAB 实验室场景与特效验收', action: (s) => s.scene.start('ArtSliceScene') },
-  { label: 'SETTINGS', tag: '键位', hint: '自定义探索与对战键位', action: openKeySettings },
-];
-
-interface DemoState {
-  state: CombatState;
-  stateTime: number;
-  attack: AttackSnapshot | null;
-  grounded: boolean;
-  vx: number;
-  vy: number;
-  invulnerable: boolean;
-}
-
-/**
- * 主菜单（art.md §8 Minimal Futuristic + §14 构图参考）。
- * 左侧为极简功能导航，右侧为代码骨骼角色在金属高台上的实时对战展示台。
- */
 export default class MainMenuScene extends Phaser.Scene {
-  private labels: Phaser.GameObjects.Text[] = [];
-  private tagTexts: Phaser.GameObjects.Text[] = [];
-  private indexTexts: Phaser.GameObjects.Text[] = [];
-  private cardBgs: Phaser.GameObjects.Graphics[] = [];
   private cursor = 0;
-  private hintText!: Phaser.GameObjects.Text;
-
-  private rigs: { volt: FighterRig; titan: FighterRig } | null = null;
-  private fx: BattleEffects | null = null;
-  private haloGfx!: Phaser.GameObjects.Graphics;
-  private lastDemoPhase = ['', ''];
+  private redrawRows: Array<(active: boolean) => void> = [];
+  private hint!: Phaser.GameObjects.Text;
+  private soundLabel!: Phaser.GameObjects.Text;
+  private rigs: FighterRig[] = [];
+  private reduceMotion = false;
 
   constructor() {
     super('MainMenuScene');
-  }
-
-  preload(): void {
-    preloadIndustrialAssets(this);
   }
 
   create(): void {
@@ -77,345 +71,199 @@ export default class MainMenuScene extends Phaser.Scene {
       return;
     }
 
-    buildModularTextures(this);
-    this.labels = [];
-    this.tagTexts = [];
-    this.indexTexts = [];
-    this.cardBgs = [];
     this.cursor = 0;
-    this.rigs = null;
-    this.fx = null;
-    this.lastDemoPhase = ['', ''];
-
+    this.redrawRows = [];
+    this.reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.cameras.main.setBackgroundColor(ART.spaceBlack);
-    this.buildBackground();
-    this.buildShowcaseStage();
+    this.buildShell();
+    this.buildShowcase();
 
-    // 左侧标题区
-    this.add.text(76, 92, 'LAN  2-PLAYER  ARCADE   /   EXPLORE · EVOLVE · FIGHT', {
-      ...textStyle(11.5, '#65C9E8'),
-      letterSpacing: 2.5,
+    MENU.forEach((item, index) => this.buildRow(item, index));
+    this.hint = this.add.text(48, 587, '', {
+      ...textStyle(14, ART_CSS.lightGray),
+      wordWrap: { width: 422 },
     });
-
-    this.add
-      .text(72, 146, 'NEON RUSH', { ...textStyle(74, '#F4F7FF', true), letterSpacing: 6 })
-      .setOrigin(0, 0.5);
-
-    const titleRule = this.add.graphics();
-    titleRule.fillStyle(ART.voltCyan, 1);
-    titleRule.fillRect(76, 196, 64, 3);
-    titleRule.fillStyle(ART.steelBlueGray, 0.7);
-    titleRule.fillRect(148, 197, 440, 1);
-
-    // 功能菜单卡片（切角、细框、无发光滥用）
-    const listX = 72;
-    const startY = 252;
-    const cardW = 504;
-    const cardH = 48;
-    const step = 55;
-
-    ITEMS.forEach((item, i) => {
-      const y = startY + i * step;
-      const root = this.add.container(listX, y);
-      const bg = this.add.graphics();
-      const drawBg = (active: boolean) => {
-        bg.clear();
-        drawChamferPanel(bg, 0, -cardH / 2, cardW, cardH, {
-          cut: 10,
-          accent: active ? ART.voltCyan : undefined,
-          fill: active ? ART.deepNavy : ART.spaceBlack,
-          alpha: active ? 0.98 : 0.78,
-          borderAlpha: active ? 0.95 : 0.5,
-        });
-      };
-      drawBg(i === this.cursor);
-      bg.setData('drawBg', drawBg);
-
-      const idx = this.add.text(18, 0, `0${i + 1}`, textStyle(13, '#6E839A', true)).setFontFamily(MONO_FONT).setOrigin(0, 0.5);
-      const label = this.add.text(58, 0, item.label, textStyle(22, '#C6D2DF', true)).setOrigin(0, 0.5);
-      const tag = this.add.text(cardW - 22, 0, item.tag, { ...textStyle(11, '#7E93AB'), letterSpacing: 2 }).setOrigin(1, 0.5);
-
-      root.add([bg, idx, label, tag]);
-
-      // 透明点击热区（支持鼠标）
-      const hitRect = this.add
-        .rectangle(0, 0, cardW, cardH, 0xffffff, 0)
-        .setOrigin(0, 0.5)
-        .setInteractive({ useHandCursor: true });
-      hitRect.on('pointerover', () => {
-        if (this.cursor !== i) {
-          this.cursor = i;
-          audio.uiMove();
-          this.renderCursor();
-        }
-      });
-      hitRect.on('pointerdown', () => {
-        audio.unlock();
-        this.cursor = i;
-        this.confirm();
-      });
-      root.add(hitRect);
-
-      this.cardBgs.push(bg);
-      this.labels.push(label);
-      this.tagTexts.push(tag);
-      this.indexTexts.push(idx);
-    });
-
-    // 菜单下方说明面板
-    const descPanel = this.add.container(72, 592);
-    const descBg = this.add.graphics();
-    drawChamferPanel(descBg, 0, -24, cardW, 48, { cut: 10, accent: ART.voltCyan, alpha: 0.86 });
-    this.hintText = this.add.text(20, 0, '', textStyle(13.5, '#C6D2DF')).setOrigin(0, 0.5);
-    descPanel.add([descBg, this.hintText]);
-
-    this.add
-      .text(76, 678, '↑ ↓ 选择      ENTER 进入      M 音效开关      局域网自动连接', {
-        ...textStyle(11.5, '#6E839A'),
-        letterSpacing: 1,
-      });
 
     const keyboard = this.input.keyboard;
-    keyboard?.on('keydown-UP', (e: KeyboardEvent) => {
-      e.preventDefault();
-      this.moveCursor(-1);
+    keyboard?.on('keydown-UP', () => this.move(-1));
+    keyboard?.on('keydown-DOWN', () => this.move(1));
+    keyboard?.on('keydown-W', () => this.move(-1));
+    keyboard?.on('keydown-S', () => this.move(1));
+    keyboard?.on('keydown-ENTER', (event: KeyboardEvent) => {
+      if (!event.repeat) this.confirm();
     });
-    keyboard?.on('keydown-DOWN', (e: KeyboardEvent) => {
-      e.preventDefault();
-      this.moveCursor(1);
+    keyboard?.on('keydown-M', (event: KeyboardEvent) => {
+      if (!event.repeat) this.toggleSound();
     });
-    keyboard?.on('keydown-W', () => this.moveCursor(-1));
-    keyboard?.on('keydown-S', () => this.moveCursor(1));
-    keyboard?.on('keydown-ENTER', (e: KeyboardEvent) => {
-      e.preventDefault();
-      if (e.repeat) return;
-      audio.unlock();
-      this.confirm();
-    });
-    keyboard?.on('keydown-M', () => {
-      audio.unlock();
-      audio.toggleMute();
-    });
-    keyboard?.once('keydown', () => audio.unlock());
-    this.input.once('pointerdown', () => audio.unlock());
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      this.rigs?.volt.destroy();
-      this.rigs?.titan.destroy();
-      this.fx?.destroy();
+      this.rigs.forEach((rig) => rig.destroy());
+      this.rigs = [];
+    });
+    this.refreshSelection();
+    this.poseFighters(0, 0);
+  }
+
+  private buildShell(): void {
+    const g = this.add.graphics();
+    g.fillStyle(0x0b111a);
+    g.fillRect(0, 0, 1280, 58);
+    g.fillRect(0, 656, 1280, 64);
+    g.fillStyle(ART.steelBlueGray, 0.75);
+    g.fillRect(48, 57, 1184, 1);
+    g.fillRect(48, 656, 1184, 1);
+    g.fillStyle(ART.voltCyan);
+    drawPixels(g, ['000111', '001110', '011100', '111000', '110110', '001100'], 48, 19, 4);
+    this.add.text(88, 30, '科幻街机动作游戏', textStyle(14, ART_CSS.lightGray)).setOrigin(0, 0.5);
+
+    let x = 48;
+    for (const char of 'NEON RUSH') {
+      if (char === ' ') {
+        x += 24;
+        continue;
+      }
+      g.fillStyle(x < 256 ? ART.energyWhite : ART.voltCyan);
+      drawPixels(g, TITLE_GLYPHS[char], x, 98, 8);
+      x += 48;
+    }
+
+    this.add.text(48, 195, '选择模式', textStyle(16, ART_CSS.lightGray, true)).setOrigin(0, 0.5);
+    g.fillStyle(ART.steelBlueGray, 0.75);
+    g.fillRect(132, 195, 338, 1);
+
+    const keyboardHints = [['↑ / ↓', '选择'], ['ENTER', '确认']] as const;
+    keyboardHints.forEach(([key, label], index) => {
+      const hintX = 48 + index * 124;
+      drawChamferPanel(g, hintX, 672, 62, 28, { cut: 3, fill: ART.industrialDark, alpha: 1 });
+      this.add.text(hintX + 31, 686, key, { ...textStyle(13), fontFamily: MONO_FONT }).setOrigin(0.5);
+      this.add.text(hintX + 73, 686, label, textStyle(13, ART_CSS.lightGray)).setOrigin(0, 0.5);
     });
 
-    this.renderCursor();
+    this.soundLabel = this.add.text(1232, 686, '', textStyle(14, ART_CSS.lightGray))
+      .setOrigin(1, 0.5).setInteractive({ useHandCursor: true })
+      .on('pointerover', () => this.soundLabel.setColor(ART_CSS.voltCyan))
+      .on('pointerout', () => this.soundLabel.setColor(ART_CSS.lightGray))
+      .on('pointerdown', () => this.toggleSound());
+    this.refreshSoundLabel();
   }
 
-  private buildBackground(): void {
-    const { width, height } = this.scale;
+  private buildRow(item: typeof MENU[number], index: number): void {
+    const x = 48;
+    const y = 218 + index * 58;
+    const w = 422;
+    const h = 50;
     const g = this.add.graphics();
-    g.fillGradientStyle(0x0e1723, 0x0b121c, 0x101d2e, 0x0b121c, 1);
-    g.fillRect(0, 0, width, height);
+    const title = this.add.text(x + 54, y + h / 2, item.title, textStyle(21, ART_CSS.energyWhite, true)).setOrigin(0, 0.5);
+    const type = this.add.text(x + w - 42, y + h / 2, item.type, textStyle(13, ART_CSS.lightGray)).setOrigin(1, 0.5);
 
-    // 右侧舞台大背板：工业暗色面板与几何分隔线，把菜单与角色舞台区分开
-    g.fillStyle(0x0d1622, 0.8);
-    g.fillRect(632, 0, width - 632, height);
-    g.fillStyle(ART.voltBlue, 0.32);
-    g.fillRect(632, 72, 1, 556);
+    this.redrawRows.push((active) => {
+      g.clear();
+      drawChamferPanel(g, x, y, w, h, {
+        cut: 12, fill: active ? 0x172f40 : 0x131e2b, alpha: 1,
+        accent: active ? ART.voltCyan : undefined, borderAlpha: active ? 1 : 0.68,
+      });
+      g.fillStyle(active ? ART.voltCyan : 0x8aa3bc);
+      drawPixels(g, item.icon, x + 19, y + 18, 2);
+      if (active) drawPixels(g, ['100', '110', '111', '110', '100'], x + w - 24, y + 20, 2);
+      title.setColor(active ? ART_CSS.energyWhite : '#DAE4EF');
+      type.setColor(active ? '#9AEFFF' : ART_CSS.lightGray);
+    });
 
-    // 细几何网格（低透明度，不抢主体）
-    g.lineStyle(1, ART.deepNavy, 0.65);
-    for (let x = 0; x < width; x += 64) g.lineBetween(x, 0, x, height);
-    for (let y = 0; y < height; y += 64) g.lineBetween(0, y, width, y);
-
-    // 顶部与底部细横梁
-    g.fillStyle(0x162230, 1);
-    g.fillRect(0, 0, width, 34);
-    g.fillRect(0, height - 20, width, 20);
-    g.fillStyle(ART.voltCyan, 0.55);
-    g.fillRect(76, 32, 160, 2);
+    this.add.rectangle(x, y, w, h, 0xffffff, 0).setOrigin(0).setInteractive({ useHandCursor: true })
+      .on('pointerover', () => this.select(index))
+      .on('pointerdown', () => {
+        this.select(index);
+        this.confirm();
+      });
   }
 
-  private buildShowcaseStage(): void {
-    const stageX = 948;
-    const floorY = 556;
-    const cy = floorY - 156;
+  private buildShowcase(): void {
+    const x = 510;
+    const y = 76;
+    const w = 722;
+    const h = 550;
+    const frame = this.add.graphics();
+    drawChamferPanel(frame, x, y, w, h, { cut: 18, fill: 0x0c1420, alpha: 1 });
 
-    // 背景反应炉装饰环（左青右紫呼应两名角色）
-    const halo = this.add.graphics();
-    halo.fillStyle(ART.voltBlue, 0.07);
-    halo.fillCircle(stageX, cy, 220);
-    halo.lineStyle(14, 0x1d2b3c, 1);
-    halo.strokeCircle(stageX, cy, 196);
-    halo.lineStyle(2, ART.voltCyan, 0.45);
-    halo.arc(stageX, cy, 190, Math.PI * 0.6, Math.PI * 1.42, false);
-    halo.strokePath();
-    halo.lineStyle(2, ART.titanPurple, 0.45);
-    halo.arc(stageX, cy, 190, -Math.PI * 0.42, Math.PI * 0.4, false);
-    halo.strokePath();
-    halo.lineStyle(1, ART.steelBlueGray, 0.6);
-    halo.strokeCircle(stageX, cy, 166);
+    const artworkX = x + 12;
+    const artworkY = y + 44;
+    const texture = this.textures.get('arena-core');
+    texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
+    const zoom = 0.8;
+    const cropWidth = 872;
+    const cropX = (texture.getSourceImage().width - cropWidth) / 2;
+    this.add.image(artworkX - cropX * zoom, artworkY, 'arena-core').setOrigin(0).setScale(zoom)
+      .setCrop(cropX, 0, cropWidth, 620);
+    this.add.rectangle(artworkX, artworkY, cropWidth * zoom, 496, 0x0a1423, 0.36).setOrigin(0);
 
-    // 舞台金属高台（复用模块金属地板纹理）
-    if (this.textures.exists('mod_floor')) {
-      this.add.tileSprite(stageX - 256, floorY, 512, 96, 'mod_floor').setOrigin(0, 0);
-    }
-    const stageG = this.add.graphics();
-    stageG.fillStyle(0x0a1018, 1);
-    stageG.fillRect(stageX - 276, floorY + 96, 552, 30);
-    stageG.fillStyle(0x1d2b3c, 1);
-    stageG.fillRect(stageX - 266, floorY - 8, 532, 8);
-    stageG.fillStyle(0x6d849c, 0.6);
-    stageG.fillRect(stageX - 256, floorY, 512, 2);
-    // 两侧立柱灯槽
-    for (const [px, color] of [[stageX - 256, ART.voltCyan], [stageX + 256, ART.titanPurple]] as const) {
-      stageG.fillStyle(0x162230, 1);
-      stageG.fillRect(px - 10, floorY - 300, 20, 300);
-      stageG.fillStyle(color, 0.7);
-      stageG.fillRect(px - 2, floorY - 284, 4, 260);
-    }
+    const glass = this.add.graphics();
+    glass.fillGradientStyle(0x0a1423, 0x0a1423, 0x0a1423, 0x0a1423, 0, 0, 0.95, 0.95);
+    glass.fillRect(artworkX, 478, cropWidth * zoom, 138);
+    glass.fillStyle(ART.steelBlueGray);
+    glass.fillRect(artworkX, artworkY, cropWidth * zoom, 1);
+    glass.fillRect(artworkX, 563, cropWidth * zoom, 1);
+    glass.fillRect(artworkX, 613, cropWidth * zoom, 1);
 
-    this.haloGfx = this.add.graphics().setBlendMode(Phaser.BlendModes.ADD);
+    this.add.text(artworkX + 4, y + 22, '中央能源核心', textStyle(15, ART_CSS.lightGray, true)).setOrigin(0, 0.5);
+    this.add.text(x + w - 16, y + 22, 'CORE ROOM', {
+      ...textStyle(12, ART_CSS.lightGray), fontFamily: MONO_FONT, letterSpacing: 2,
+    }).setOrigin(1, 0.5);
 
-    this.rigs = {
-      volt: new FighterRig(this, 'VOLT', stageX - 118, floorY, 12),
-      titan: new FighterRig(this, 'TITAN', stageX + 118, floorY, 12),
-    };
-    this.fx = new BattleEffects(this, 16);
+    this.rigs = FIGHTER_STAGE.map(({ fighter, x: fighterX, color, label }) => {
+      glass.fillStyle(color);
+      glass.fillRect(fighterX - 22, 563, 44, 2);
+      glass.fillRect(fighterX - 3, 577, 6, 6);
+      this.add.text(fighterX - 13, 595, fighter, textStyle(19, ART_CSS.energyWhite, true)).setOrigin(1, 0.5);
+      this.add.text(fighterX + 13, 595, label, textStyle(14, ART_CSS.lightGray)).setOrigin(0, 0.5);
+      return new FighterRig(this, fighter, fighterX, 562, 12);
+    });
   }
 
   override update(time: number, delta: number): void {
-    const s = time / 1000;
-    // 背景慢速旋转刻度环
-    if (this.haloGfx) {
-      this.haloGfx.clear();
-      const cx = 948;
-      const cy = 400;
-      this.haloGfx.lineStyle(1.5, ART.steelBlueGray, 0.45);
-      const pts: Phaser.Math.Vector2[] = [];
-      for (let i = 0; i < 6; i++) {
-        const a = s * 0.18 + (i / 6) * Math.PI * 2;
-        pts.push(new Phaser.Math.Vector2(cx + Math.cos(a) * 148, cy + Math.sin(a) * 148));
-      }
-      this.haloGfx.strokePoints(pts, true);
-    }
-
-    if (!this.rigs || !this.fx) return;
-    const voltDemo = this.demoPose(s, 'VOLT', 0);
-    const titanDemo = this.demoPose(s, 'TITAN', 2.4);
-
-    this.rigs.volt.update(time, delta, this.rigFrame('VOLT', 830, 556, 1, voltDemo));
-    this.rigs.titan.update(time, delta, this.rigFrame('TITAN', 1066, 556, -1, titanDemo));
-
-    this.triggerDemoFx(0, 830, voltDemo, ART.voltCyan, 1);
-    this.triggerDemoFx(1, 1066, titanDemo, ART.titanPurple, -1);
-
-    this.fx.update(Math.min(delta, 50) / 1000);
+    if (!this.reduceMotion) this.poseFighters(time, delta);
   }
 
-  private rigFrame(fighter: FighterKind, x: number, y: number, facing: 1 | -1, d: DemoState): RigFrame {
-    return {
-      fighter,
-      x,
-      y,
-      vx: d.vx,
-      vy: d.vy,
-      facing,
-      grounded: d.grounded,
-      state: d.state,
-      stateTime: d.stateTime,
-      attack: d.attack,
-      attackSpeed: 1,
-      invulnerable: d.invulnerable,
-      scale: 1.22,
-    };
-  }
-
-  private demoPose(timeSec: number, fighter: FighterKind, offset: number): DemoState {
-    const cycle = Math.floor((timeSec + offset) / 3.2);
-    const local = timeSec + offset - cycle * 3.2;
-    const variant = cycle % 4;
-    const cfg = FIGHTER_STATS[fighter];
-
-    if (variant === 0 && local > 0.8 && local < 2.4) {
-      return this.attackWindow(local - 0.8, 'LIGHT', 1, cfg.light.windup, cfg.light.active, cfg.light.recovery);
-    }
-    if (variant === 1 && local > 0.9 && local < 2.7) {
-      return this.attackWindow(local - 0.9, 'HEAVY', 0, cfg.heavy.windup, cfg.heavy.active, cfg.heavy.recovery);
-    }
-    if (variant === 2 && local > 1.0 && local < 2.5) {
-      const dodgeTime = local - 1.0;
-      if (dodgeTime < cfg.dodgeDuration) {
-        const speed = cfg.dodgeSpeed * (1 - (dodgeTime / cfg.dodgeDuration) ** 3);
-        return { state: 'DODGE', stateTime: dodgeTime, attack: null, grounded: true, vx: fighter === 'VOLT' ? -speed : speed, vy: 0, invulnerable: true };
-      }
-      return { state: 'BLOCK', stateTime: local - 1.5, attack: null, grounded: true, vx: 0, vy: 0, invulnerable: false };
-    }
-    if (variant === 3 && local > 1.0 && local < 2.8) {
-      return this.attackWindow(local - 1.0, 'LIGHT', 3, cfg.light.windup, cfg.light.active, cfg.light.recovery);
-    }
-    return { state: 'IDLE', stateTime: local, attack: null, grounded: true, vx: 0, vy: 0, invulnerable: false };
-  }
-
-  private attackWindow(elapsed: number, kind: 'LIGHT' | 'HEAVY', stage: number, windup: number, active: number, recovery: number): DemoState {
-    let phase: AttackPhase = 'WINDUP';
-    let stateTime = elapsed;
-    if (elapsed < windup) {
-      phase = 'WINDUP';
-      stateTime = elapsed;
-    } else if (elapsed < windup + active) {
-      phase = 'ACTIVE';
-      stateTime = elapsed - windup;
-    } else {
-      phase = 'RECOVERY';
-      stateTime = elapsed - windup - active;
-    }
-    if (stateTime > (phase === 'RECOVERY' ? recovery : 99)) {
-      return { state: 'IDLE', stateTime, attack: null, grounded: true, vx: 0, vy: 0, invulnerable: false };
-    }
-    return {
-      state: kind,
-      stateTime,
-      attack: { kind, stage, phase },
-      grounded: true,
-      vx: 0,
-      vy: 0,
-      invulnerable: false,
-    };
-  }
-
-  private triggerDemoFx(slot: number, x: number, d: DemoState, color: number, facing: 1 | -1): void {
-    if (!this.fx || !d.attack) {
-      this.lastDemoPhase[slot] = '';
-      return;
-    }
-    const key = `${d.attack.kind}:${d.attack.stage}:${d.attack.phase}`;
-    const prev = this.lastDemoPhase[slot];
-    this.lastDemoPhase[slot] = key;
-    if (d.attack.phase === 'ACTIVE' && prev !== key) {
-      const heavy = d.attack.kind === 'HEAVY';
-      this.fx.slash(x, 490, facing, color, ART.energyWhite, heavy, d.attack.stage);
-    }
-  }
-
-  private moveCursor(delta: number): void {
-    this.cursor = Phaser.Math.Wrap(this.cursor + delta, 0, ITEMS.length);
-    audio.uiMove();
-    this.renderCursor();
-  }
-
-  private renderCursor(): void {
-    this.labels.forEach((label, i) => {
-      const active = i === this.cursor;
-      label.setColor(active ? '#F4F7FF' : '#AEBBCB');
-      this.indexTexts[i].setColor(active ? '#00D9FF' : '#6E839A');
-      this.tagTexts[i].setColor(active ? '#00D9FF' : '#7E93AB');
-      const bg = this.cardBgs[i];
-      const drawBg = bg.getData('drawBg') as ((v: boolean) => void) | undefined;
-      drawBg?.(active);
+  private poseFighters(time: number, delta: number): void {
+    this.rigs.forEach((rig, index) => {
+      const { fighter, x } = FIGHTER_STAGE[index];
+      rig.update(time, delta, {
+        fighter, x, y: 562, vx: 0, vy: 0, grounded: true, facing: index === 0 ? 1 : -1,
+        state: 'IDLE', stateTime: time / 1000, attack: null, attackSpeed: 1, invulnerable: false, scale: 2.05,
+      });
     });
-    this.hintText.setText(ITEMS[this.cursor].hint);
+  }
+
+  private move(delta: number): void {
+    this.select(Phaser.Math.Wrap(this.cursor + delta, 0, MENU.length));
+  }
+
+  private select(index: number): void {
+    if (index === this.cursor) return;
+    this.cursor = index;
+    audio.uiMove();
+    this.refreshSelection();
+  }
+
+  private refreshSelection(): void {
+    this.redrawRows.forEach((draw, index) => draw(index === this.cursor));
+    this.hint.setText(MENU[this.cursor].hint);
   }
 
   private confirm(): void {
+    audio.unlock();
     audio.uiSelect();
-    ITEMS[this.cursor].action(this);
+    const item = MENU[this.cursor];
+    if (item.target) this.scene.start(item.target, 'data' in item ? item.data : undefined);
+    else openKeySettings(this);
+  }
+
+  private toggleSound(): void {
+    audio.unlock();
+    audio.toggleMute();
+    this.refreshSoundLabel();
+  }
+
+  private refreshSoundLabel(): void {
+    this.soundLabel.setText(audio.isMuted ? 'M   音效关闭' : 'M   音效开启');
   }
 }

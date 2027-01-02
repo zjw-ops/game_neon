@@ -3,10 +3,10 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
-  background: #05060f;
+  background: #0b111a;
   overflow: hidden;
-  font-family: 'Segoe UI', 'Microsoft YaHei', monospace;
-  color: #dff6ff;
+  font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  color: #f4f7ff;
 }
 
 #game-root {
@@ -18,22 +18,25 @@ canvas {
   display: block;
 }
 
-.key-settings {
+.key-settings,
+.pause-menu {
   box-sizing: border-box;
   width: min(520px, calc(100% - 32px));
   max-height: calc(100% - 32px);
   color: #f4f7ff;
-  background: #101b29;
-  border: 1px solid #45657d;
+  background: #10151e;
+  border: 1px solid #39485a;
   border-left: 3px solid #00d9ff;
   padding: clamp(16px, 4vw, 28px);
 }
 
-.key-settings::backdrop {
-  background: rgb(5 8 16 / 78%);
+.key-settings::backdrop,
+.pause-menu::backdrop {
+  background: rgb(6 11 18 / 76%);
 }
 
-.key-settings h2 {
+.key-settings h2,
+.pause-menu h2 {
   margin: 0 0 8px;
 }
 
@@ -52,23 +55,27 @@ canvas {
   border-bottom: 1px solid #26384c;
 }
 
-.key-settings button {
+.key-settings button,
+.pause-menu button {
   min-height: 32px;
   color: inherit;
-  background: #1a2a3b;
-  border: 1px solid #45657d;
+  background: #202b38;
+  border: 1px solid #39485a;
   font: inherit;
   cursor: pointer;
 }
 
 .key-settings button:hover,
 .key-settings button:focus-visible,
-.key-settings button[aria-pressed='true'] {
+.key-settings button[aria-pressed='true'],
+.pause-menu button:hover,
+.pause-menu button:focus-visible {
   border-color: #00d9ff;
   color: #79ebff;
 }
 
-.key-settings button:focus-visible {
+.key-settings button:focus-visible,
+.pause-menu button:focus-visible {
   outline: 2px solid #00d9ff;
   outline-offset: 1px;
 }
@@ -93,4 +100,35 @@ canvas {
 .key-settings [data-command='save'] {
   background: #104052;
   border-color: #00d9ff;
+}
+
+.pause-menu {
+  width: min(400px, calc(100% - 32px));
+  clip-path: polygon(
+    0 0, calc(100% - 12px) 0, calc(100% - 12px) 4px, calc(100% - 8px) 4px,
+    calc(100% - 8px) 8px, calc(100% - 4px) 8px, calc(100% - 4px) 12px, 100% 12px,
+    100% 100%, 12px 100%, 12px calc(100% - 4px), 8px calc(100% - 4px),
+    8px calc(100% - 8px), 4px calc(100% - 8px), 4px calc(100% - 12px), 0 calc(100% - 12px)
+  );
+}
+
+.pause-menu h2 {
+  margin-bottom: 22px;
+}
+
+.pause-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 12px;
+}
+
+.pause-menu button + button {
+  margin-top: 8px;
+}
+
+.pause-menu kbd {
+  color: #aebbcb;
+  font-size: 0.8em;
 }

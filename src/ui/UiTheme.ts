@@ -1,11 +1,12 @@
 import Phaser from 'phaser';
 import { ART, UI_FONT, MONO_FONT } from '@/config/art.config';
+import { RENDER_SCALE } from '@/systems/RenderResolution';
 
 export { UI_FONT, MONO_FONT };
 
 /**
  * Minimal Futuristic Interface（art.md §8）：
- * 深色面板、1px 细线框、切角几何、少量强调色条，禁止每个按钮都发光。
+ * 深色面板、细线框与阶梯切角。
  */
 export interface PanelOptions {
   x: number;
@@ -20,19 +21,7 @@ export interface PanelOptions {
   borderAlpha?: number;
 }
 
-export function panelPolygon(x: number, y: number, w: number, h: number, cut: number): Phaser.Math.Vector2[] {
-  const c = Math.max(0, Math.min(cut, w / 3, h / 3));
-  return [
-    new Phaser.Math.Vector2(x, y),
-    new Phaser.Math.Vector2(x + w - c, y),
-    new Phaser.Math.Vector2(x + w, y + c),
-    new Phaser.Math.Vector2(x + w, y + h),
-    new Phaser.Math.Vector2(x + c, y + h),
-    new Phaser.Math.Vector2(x, y + h - c),
-  ];
-}
-
-/** 在指定 Graphics 上画一块切角面板（相对坐标传入即可，返回坐标不变） */
+/** 在指定 Graphics 上画一块阶梯切角面板。 */
 export function drawChamferPanel(
   g: Phaser.GameObjects.Graphics,
   x: number,
@@ -41,17 +30,29 @@ export function drawChamferPanel(
   h: number,
   options: Partial<Pick<PanelOptions, 'accent' | 'cut' | 'alpha' | 'fill' | 'borderAlpha'>> = {},
 ): void {
-  const cut = options.cut ?? 10;
-  const pts = panelPolygon(x, y, w, h, cut);
+  const step = Math.max(0, Math.floor(Math.min(options.cut ?? 12, w / 3, h / 3) / 3));
+  const r = x + w;
+  const b = y + h;
+  const pts = [
+    { x, y }, { x: r - step * 3, y }, { x: r - step * 3, y: y + step },
+    { x: r - step * 2, y: y + step }, { x: r - step * 2, y: y + step * 2 },
+    { x: r - step, y: y + step * 2 }, { x: r - step, y: y + step * 3 },
+    { x: r, y: y + step * 3 }, { x: r, y: b }, { x: x + step * 3, y: b },
+    { x: x + step * 3, y: b - step }, { x: x + step * 2, y: b - step },
+    { x: x + step * 2, y: b - step * 2 }, { x: x + step, y: b - step * 2 },
+    { x: x + step, y: b - step * 3 }, { x, y: b - step * 3 },
+  ];
   const fill = options.fill ?? ART.spaceBlack;
   const alpha = options.alpha ?? 0.88;
   g.fillStyle(fill, alpha);
-  g.fillPoints(pts, true);
+  if (step > 0) g.fillPoints(pts, true);
+  else g.fillRect(x, y, w, h);
   g.lineStyle(1, ART.steelBlueGray, options.borderAlpha ?? 0.85);
-  g.strokePoints(pts, true, true);
+  if (step > 0) g.strokePoints(pts, true, true);
+  else g.strokeRect(x, y, w, h);
   if (options.accent !== undefined) {
     g.fillStyle(options.accent, 0.95);
-    g.fillRect(x, y + cut * 0.4, 3, h - cut * 0.8 - cut * 0.4);
+    g.fillRect(x, y + 4, 3, Math.max(0, h - step * 3 - 8));
   }
 }
 
@@ -71,5 +72,6 @@ export function textStyle(size: number, color = '#F4F7FF', bold = false): Phaser
     fontSize: `${size}px`,
     fontStyle: bold ? 'bold' : 'normal',
     color,
+    resolution: RENDER_SCALE,
   };
 }

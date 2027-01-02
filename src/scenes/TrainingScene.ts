@@ -12,6 +12,7 @@ import { audio } from '@/systems/AudioManager';
 import { DuelCamera } from '@/systems/DuelCamera';
 import { InputManager } from '@/systems/InputManager';
 import { createPanel, MONO_FONT, textStyle } from '@/ui/UiTheme';
+import { openPauseMenu } from '@/ui/PauseMenu';
 
 const DUMMY_X = ARENA.width / 2 + 65;
 const PLAYER_X = ARENA.width / 2 - 25;
@@ -95,7 +96,10 @@ export default class TrainingScene extends Phaser.Scene {
     keyboard?.on('keydown-ENTER', (event: KeyboardEvent) => {
       if (!event.repeat) this.reset();
     });
-    keyboard?.on('keydown-ESC', () => this.leave());
+    keyboard?.on('keydown-ESC', (event: KeyboardEvent) => {
+      event.preventDefault();
+      if (!event.repeat) this.openPause();
+    });
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.rigs.forEach((rig) => rig.destroy());
       this.fx.destroy();
@@ -239,7 +243,7 @@ export default class TrainingScene extends Phaser.Scene {
       this.reset(this.fighter === 'VOLT' ? 'TITAN' : 'VOLT');
     });
     this.addButton(header, 851, 22, 190, '重启房间 · Enter', () => this.reset());
-    this.addButton(header, 1054, 22, 156, '返回 · Esc', () => this.leave());
+    this.addButton(header, 1054, 22, 156, '暂停 · Esc', () => this.openPause());
 
     const stats = createPanel(this, { x: 24, y: 116, w: 370, h: 220, accent: ART.rewardGold, alpha: 0.94 }).setDepth(100);
     stats.add(this.add.text(18, 13, '伤害与连击', textStyle(19, '#f4f7ff', true)));
@@ -279,6 +283,10 @@ export default class TrainingScene extends Phaser.Scene {
     const text = this.add.text(x + width / 2, y + 18, label, textStyle(14, '#f4f7ff', true)).setOrigin(0.5);
     parent.add([button, text]);
     return text;
+  }
+
+  private openPause(): void {
+    openPauseMenu(this, '返回主菜单', () => this.leave());
   }
 
   private reset(fighter = this.fighter, arenaId = this.arenaId): void {

@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { ART, ART_CSS, UI_FONT } from '@/config/art.config';
+import { drawChamferPanel, textStyle } from './UiTheme';
 
 /**
  * 美术垂直切片的基础 UI（art.md §8 Minimal Futuristic）：
@@ -21,12 +22,7 @@ export default class SliceHud {
 
     // ---- 左上：角色状态面板 ----
     const panel = scene.add.graphics();
-    panel.fillStyle(ART.spaceBlack, 0.82);
-    panel.fillRect(24, 20, 372, 84);
-    panel.lineStyle(1, ART.steelBlueGray, 0.9);
-    panel.strokeRect(24.5, 20.5, 371, 83);
-    panel.fillStyle(ART.voltCyan, 1);
-    panel.fillRect(24, 20, 2, 84);
+    drawChamferPanel(panel, 24, 20, 390, 84, { accent: ART.voltCyan, cut: 12, alpha: 0.94 });
     this.root.add(panel);
 
     this.root.add(
@@ -47,11 +43,7 @@ export default class SliceHud {
       this.hpSegments.push(seg);
       this.root.add(seg);
     }
-    this.hpText = scene.add.text(44 + hpMax * (segW + 4) + 8, 54, `${hpMax}/${hpMax}`, {
-      fontFamily: UI_FONT,
-      fontSize: '13px',
-      color: ART_CSS.lightGray,
-    });
+    this.hpText = scene.add.text(44 + hpMax * (segW + 4) + 8, 54, `${hpMax}/${hpMax}`, textStyle(13, ART_CSS.lightGray));
     this.root.add(this.hpText);
 
     // ---- 晶块计数 ----
@@ -62,12 +54,7 @@ export default class SliceHud {
 
     const icon = scene.add.image(332, 56, 'crystal_blue').setScale(0.62);
     this.root.add(icon);
-    this.crystalText = scene.add.text(352, 38, '0', {
-      fontFamily: UI_FONT,
-      fontSize: '30px',
-      fontStyle: '600',
-      color: ART_CSS.energyWhite,
-    });
+    this.crystalText = scene.add.text(352, 38, '0', textStyle(30, ART_CSS.energyWhite, true));
     this.root.add(this.crystalText);
     this.totalText = scene.add
       .text(352, 74, `/ ${totalCrystals}`, {
@@ -96,7 +83,7 @@ export default class SliceHud {
     this.root.add(areaLine);
     this.root.add(
       scene.add
-        .text(width - 28, 66, 'ESC 返回主菜单', {
+        .text(width - 28, 66, 'ESC 暂停', {
           fontFamily: UI_FONT,
           fontSize: '12px',
           color: ART_CSS.lightGray,
@@ -108,7 +95,7 @@ export default class SliceHud {
     // ---- 底部：操作提示与反馈 ----
     this.root.add(
       scene.add
-        .text(width / 2, height - 24, 'A / D 或 ← / → 移动      W / 空格 / ↑ 跳跃      J 轻斩      K 重斩·剑气      R 重置场景', {
+        .text(width / 2, height - 24, 'A / D 或 ← / → 移动      W / 空格 / ↑ 跳跃      J 轻斩      K 重斩·剑气      R 重置      ESC 暂停', {
           fontFamily: UI_FONT,
           fontSize: '13px',
           color: ART_CSS.lightGray,

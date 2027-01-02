@@ -47,7 +47,7 @@ export class CombatHUD {
   private readonly muteText: Phaser.GameObjects.Text;
   private resultBox!: Phaser.GameObjects.Container;
   private resultTitle!: Phaser.GameObjects.Text;
-  private resultSubtitle!: Phaser.GameObjects.Text;
+  private resultPlayers: Phaser.GameObjects.Text[] = [];
   private resultTime!: Phaser.GameObjects.Text;
   private readonly resultCols: [Phaser.GameObjects.Text[], Phaser.GameObjects.Text[]] = [[], []];
   private lastResultKey = '';
@@ -83,6 +83,8 @@ export class CombatHUD {
       const barBg = scene.add.rectangle(sx(20), 70, 320, 14, 0x0a111a, 1).setOrigin(startOrigin, 0.5).setStrokeStyle(1, ART.steelBlueGray, 0.9);
       const trailBar = scene.add.rectangle(sx(20), 70, 320, 14, 0xf5c451, 0.85).setOrigin(startOrigin, 0.5);
       const barFill = scene.add.rectangle(sx(20), 70, 320, 14, accent).setOrigin(startOrigin, 0.5);
+      const barDividers = scene.add.graphics().fillStyle(0x10151e);
+      for (let x = 60; x < 340; x += 40) barDividers.fillRect(x - 1, 63, 2, 14);
 
       const ping = scene.add.text(sx(20), 90, '', { ...textStyle(11, '#8FA8C8') }).setOrigin(startOrigin, 0.5);
 
@@ -92,7 +94,7 @@ export class CombatHUD {
         .text(sx(190), 105, '', textStyle(11, '#65E6A5'))
         .setOrigin(startOrigin, 0.5);
 
-      root.add([name, fighter, hpText, barBg, trailBar, barFill, ping, dodgeBg, dodgeFill, dodgeText]);
+      root.add([name, fighter, hpText, barBg, trailBar, barFill, barDividers, ping, dodgeBg, dodgeFill, dodgeText]);
 
       const comboText = scene.add
         .text(isLeft ? 40 : width - 40, 166, '', {
@@ -170,6 +172,7 @@ export class CombatHUD {
     const scene = this.scene;
     const w = 900;
     const h = 572;
+    const scrim = scene.add.rectangle(0, 0, scene.scale.width, scene.scale.height, 0x080d16, 0.66);
     const bg = scene.add.graphics();
     drawChamferPanel(bg, -w / 2, -h / 2, w, h, { cut: 18, alpha: 0.94 });
     // 顶部青色分隔细线
@@ -180,14 +183,18 @@ export class CombatHUD {
       .text(0, -232, '', { ...textStyle(46, '#F4F7FF', true), letterSpacing: 3 })
       .setOrigin(0.5);
 
-    this.resultSubtitle = scene.add
-      .text(-408, -174, '', textStyle(15, '#AEBBCB'))
-      .setOrigin(0, 0.5);
-
-    const items: Phaser.GameObjects.GameObject[] = [bg, this.resultTitle, this.resultSubtitle];
+    const items: Phaser.GameObjects.GameObject[] = [scrim, bg, this.resultTitle];
+    this.resultPlayers = [20, 400].map((x, slot) => {
+      const label = scene.add.text(x, -172, '', textStyle(15, slot === 0 ? '#9AEFFF' : '#D3BDFF', true))
+        .setOrigin(1, 0.5);
+      items.push(label);
+      return label;
+    });
+    items.push(scene.add.rectangle(0, -148, w - 80, 1, ART.steelBlueGray));
 
     RESULT_ROWS.forEach((row, i) => {
       const y = -114 + i * 44;
+      if (i % 2 === 0) items.push(scene.add.rectangle(0, y, w - 56, 38, ART.industrialDark, 0.47));
       const label = scene.add.text(-408, y, row, { ...textStyle(15, '#AEBBCB'), letterSpacing: 2 }).setOrigin(0, 0.5);
       items.push(label);
 
@@ -198,10 +205,6 @@ export class CombatHUD {
           .setOrigin(1, 0.5);
         this.resultCols[col].push(value);
         items.push(value);
-      }
-      if (i % 2 === 1) {
-        const line = scene.add.rectangle(0, y + 22, w - 80, 1, ART.steelBlueGray, 0.25);
-        items.push(line);
       }
     });
 
@@ -215,7 +218,7 @@ export class CombatHUD {
 
     items.push(this.resultTime, hintBg, hint);
     this.resultBox = scene.add
-      .container(scene.scale.width / 2, scene.scale.height * 0.49, items)
+      .container(scene.scale.width / 2, scene.scale.height / 2, items)
       .setVisible(false);
   }
 
@@ -271,15 +274,13 @@ export class CombatHUD {
       panel.trailRatio = ratio > panel.trailRatio ? ratio : Math.max(ratio, panel.trailRatio - dt * 0.45);
       panel.barFill.width = Math.max(0, 320 * panel.displayRatio);
       panel.trailBar.width = Math.max(0, 320 * panel.trailRatio);
-      panel.barFill.fillColor = ratio > 0.5 ? (panel.slot === 0 ? ART.voltCyan : ART.titanPurple) : ratio > 0.25 ? ART.rewardGold : ART.dangerRed;
+      panel.barFill.fillColor = ratio <= 0.25 ? ART.dangerRed : player.fighter === 'VOLT' ? ART.voltCyan : ART.titanPurple;
 
       const you = player.slot === mySlot ? '  (YOU)' : '';
       panel.name.setText(`${player.name}${you}`);
       panel.fighter.setText(player.fighter === 'VOLT' ? 'VOLT · ENERGY BLADE' : 'TITAN · HEAVY BLADE');
-      panel.hpText.setText(`${Math.round(player.hp)}`);
-      panel.ping.setText(
-        `${Math.round(player.hp)} / ${player.maxHp} HP` + (player.slot === mySlot ? `     PING ${Math.round(player.ping)}ms` : ''),
-      );
+      panel.hpText.setText(`${Math.round(player.hp)} / ${player.maxHp}`);
+      panel.ping.setText(player.slot === mySlot ? `PING ${Math.round(player.ping)} ms` : '');
 
       const effectiveDodgeCooldown = statsForRuleset(player.fighter, player.levels, snapshot.ruleset).dodgeCooldown;
       const dodgeRatio =
@@ -368,16 +369,9 @@ export class CombatHUD {
         .setColor(winner.slot === mySlot ? '#65E6A5' : '#FF5D72');
     }
 
-    const line = (player: MatchResultPlayer | undefined, slot: 0 | 1): string => {
-      if (!player) return '—';
-      return `PLAYER 0${slot + 1}   ${player.name}${player.slot === mySlot ? ' (YOU)' : ''}   ·   ${player.fighter}`;
-    };
-    this.resultSubtitle.setText(
-      `${line(result.players.find((p) => p.slot === 0), 0)}            ${line(result.players.find((p) => p.slot === 1), 1)}`,
-    );
-
     for (const slot of [0, 1] as const) {
       const player = result.players.find((p) => p.slot === slot);
+      this.resultPlayers[slot].setText(player ? `${player.name}${slot === mySlot ? ' (YOU)' : ''}  ·  ${player.fighter}` : '—');
       this.rowValues(player).forEach((value, i) => this.resultCols[slot][i].setText(value));
     }
 
